@@ -1,0 +1,93 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform ShadingData {
+    float Omega_spin;      // Fast spin rate
+    float Omega_prec;      // Slow wobble rate
+    float simTime;         // Simulation time
+    float magInclination;  // Alpha: Angle between spin axis and magnetic axis
+    float precAngle;       // Chi: Angle between global Z and spin axis
+    float T_base;          // Base temperature
+    float T_pole;          // Hotspot temperature
+    uint resX;
+    uint resY;
+} shade;
+
+struct RayState {
+    vec4 x; // [t, r, theta, phi]
+    vec4 p; // [p_t, p_r, p_theta, p_phi]
+    float active_flag;
+    float doppler;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer RayBuffer {
+    RayState rays[];
+};
+
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D hdrImage;
+
+vec3 falseColorMap(float temperature) {
+    float t = clamp((temperature - shade.T_base) / (shade.T_pole - shade.T_base), 0.0, 1.0);
+    vec3 color1 = vec3(0.05, 0.0, 0.2); 
+    vec3 color2 = vec3(0.8, 0.1, 0.1);  
+    vec3 color3 = vec3(1.0, 0.7, 0.2);  
+    vec3 color4 = vec3(0.8, 0.9, 1.0);  
+    
+    if (t < 0.33) return mix(color1, color2, t / 0.33);
+    if (t < 0.66) return mix(color2, color3, (t - 0.33) / 0.33);
+    return mix(color3, color4, (t - 0.66) / 0.34);
+}
+
+void main() {
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (pixel.x >= shade.resX || pixel.y >= shade.resY) return;
+    
+    uint index = pixel.y * shade.resX + pixel.x;
+    RayState ray = rays[index];
+    
+    vec3 final_color = vec3(0.0); 
+
+    if (ray.doppler > 0.0) {
+        float theta = ray.x.z;
+        float phi = ray.x.w;
+        vec3 hit_pos = vec3(sin(theta)*cos(phi), sin(theta)*sin(phi), cos(theta));
+        
+        float t_spin = shade.Omega_spin * shade.simTime;
+        float t_prec = shade.Omega_prec * shade.simTime;
+        
+        vec3 M = vec3(
+            sin(shade.magInclination) * cos(t_spin),
+            sin(shade.magInclination) * sin(t_spin),
+            cos(shade.magInclination)
+        );
+        
+        float cos_chi = cos(shade.precAngle);
+        float sin_chi = sin(shade.precAngle);
+        vec3 M_tilted = vec3(
+            M.x * cos_chi + M.z * sin_chi,
+            M.y,
+            -M.x * sin_chi + M.z * cos_chi
+        );
+        
+        float cos_p = cos(t_prec);
+        float sin_p = sin(t_prec);
+        vec3 mag_pole = vec3(
+            M_tilted.x * cos_p - M_tilted.y * sin_p,
+            M_tilted.x * sin_p + M_tilted.y * cos_p,
+            M_tilted.z
+        );
+        
+        float alignment = abs(dot(hit_pos, mag_pole));
+        float hotspot_factor = pow(alignment, 12.0); 
+        float surface_temp = mix(shade.T_base, shade.T_pole, hotspot_factor);
+        
+        float g = ray.doppler;
+        float observed_temp = surface_temp * g;
+        vec3 base_color = falseColorMap(observed_temp);
+        
+        float beaming_intensity = pow(g, 4.0);
+        final_color = base_color * beaming_intensity;
+    }
+
+    imageStore(hdrImage, ivec2(pixel), vec4(final_color, 1.0));
+}

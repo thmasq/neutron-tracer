@@ -1,0 +1,232 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform StarPhysics {
+    float M;
+    float J;
+    float Q;
+    float R_eq;
+    float Omega;
+} star;
+
+struct RayState {
+    vec4 x; // [t, r, theta, phi]
+    vec4 p; // [p_t, p_r, p_theta, p_phi]
+    float active_flag;
+    float doppler; // Stores the final Doppler/redshift color scale
+};
+
+layout(std430, set = 0, binding = 1) buffer RayBuffer {
+    RayState rays[];
+};
+
+// --- Unified Physics Evaluator ---
+void EvaluatePhysics(float r, float theta, out float g[5], out float dg_dr[5], out float dg_dth[5]) {
+    float M = star.M;
+    float J = star.J;
+    float Q = star.Q;
+
+    // CSE Temporary Variables
+    float x0 = ((M)*(M));
+    float x1 = ((r)*(r));
+    float x2 = x0*x1;
+    float x3 = ((J)*(J));
+    float x4 = cos(theta);
+    float x5 = ((x4)*(x4));
+    float x6 = x2 + x3*x5;
+    float x7 = ((M)*(M)*(M));
+    float x8 = 2.0*r;
+    float x9 = -x7*x8;
+    float x10 = x2 + x3;
+    float x11 = x10 + x9;
+    float x12 = x11*x6;
+    float x13 = 3.0*x5 - 1.0;
+    float x14 = -M*Q + x3;
+    float x15 = x13*x14;
+    float x16 = sin(theta);
+    float x17 = ((x16)*(x16));
+    float x18 = x17*x3;
+    float x19 = -((x10)*(x10)) + x11*x18;
+    float x20 = 2.0*M;
+    float x21 = -r;
+    float x22 = x20 + x21;
+    float x23 = M*x1*x22;
+    float x24 = x19*x23;
+    float x25 = 1.0/x6;
+    float x26 = 1.0/M;
+    float x27 = x25*x26;
+    float x28 = 1.0/x11;
+    float x29 = x28/(x1*x22);
+    float x30 = ((r)*(r)*(r)*(r));
+    float x31 = 1.0/x30;
+    float x32 = x11*x30;
+    float x33 = M*x32;
+    float x34 = x15*x22;
+    float x35 = x0*x25;
+    float x36 = x6 + x9;
+    float x37 = 1.0/x17;
+    float x38 = ((M)*(M)*(M)*(M));
+    float x39 = x38*x8;
+    float x40 = ((r)*(r)*(r));
+    float x41 = ((x22)*(x22));
+    float x42 = ((x11)*(x11));
+    float x43 = 1.0/x42;
+    float x44 = ((x6)*(x6));
+    float x45 = x15*x20*x44;
+    float x46 = 2.0*x7;
+    float x47 = x41*x46;
+    float x48 = M + x21;
+    float x49 = 1.0/x44;
+    float x50 = x26*x49;
+    float x51 = ((r)*(r)*(r)*(r)*(r));
+    float x52 = 2.0*x11;
+    float x53 = x48*x6;
+    float x54 = 3.0*x44;
+    float x55 = x36*x6;
+    float x56 = 2.0*x49;
+    float x57 = x38*x43*x56;
+    float x58 = x14*x54;
+    float x59 = x16*x4;
+    float x60 = 2.0*x50*x59;
+    float x61 = x0*x56;
+
+    // Inverse Metric (g^mu_nu)
+    g[0] = x27*x29*(-x12*x15 + x24);
+    g[1] = x27*x31*(x33 - x34*x6);
+    g[2] = x35;
+    g[3] = x28*x35*x36*x37;
+    g[4] = -J*x25*x28*x39;
+
+    // Derivatives w.r.t r
+    dg_dr[0] = x43*x50*(-x12*x40*x47*(x10*x8 + x18*x48) + 3.0*x13*x14*x22*x42*x44 - x19*x32*x47 + 2.0*x19*x40*x41*x48*x6*x7 - x42*x45)/(x40*x41);
+    dg_dr[1] = -x50*(((r)*(r)*(r)*(r)*(r)*(r))*x52*x7 - x34*x54 - x45 + x46*x51*x53)/x51;
+    dg_dr[2] = -x39*x49;
+    dg_dr[3] = -x37*x57*(r*x11*x36 + x12*x48 - x48*x55);
+    dg_dr[4] = -J*x57*(x0*x53*x8 + x12 - x2*x52);
+
+    // Derivatives w.r.t theta
+    dg_dth[0] = x29*x60*(x11*x58 + x12*x23*x3 + x24*x3);
+    dg_dth[1] = x31*x60*(x22*x58 + x3*x33);
+    dg_dth[2] = x3*x59*x61;
+    dg_dth[3] = -x28*x4*x61*(-x18*x36 + x18*x6 + x55)/((x16)*(x16)*(x16));
+    dg_dth[4] = -4.0*((J)*(J)*(J))*r*x28*x38*x49*x59;
+}
+
+// --- Main Compute Kernel ---
+void main() {
+    uint index = gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x + gl_GlobalInvocationID.x;
+
+    RayState ray = rays[index];
+    if (ray.active_flag < 0.5) return;
+
+    // MAX_STEPS protects the GPU from freezing and OS driver crashes.
+    const int MAX_STEPS = 2500;
+    
+    // The escape radius. Once a ray gets this far away, gravity is negligible.
+    const float R_ESCAPE = 50.0 * star.M; 
+
+    for (int step = 0; step < MAX_STEPS; step++) {
+        float g[5], dg_dr[5], dg_dth[5];
+
+        // 1. Evaluate Physics at current position
+        EvaluatePhysics(ray.x.y, ray.x.z, g, dg_dr, dg_dth);
+
+        float pt = ray.p.x;
+        float pr = ray.p.y;
+        float pth = ray.p.z;
+        float pphi = ray.p.w;
+
+        // 2. Calculate momentum derivatives (dp/dlambda)
+        float dp_r = -0.5 * (
+            dg_dr[0] * pt * pt +
+            dg_dr[1] * pr * pr +
+            dg_dr[2] * pth * pth +
+            dg_dr[3] * pphi * pphi +
+            2.0 * dg_dr[4] * pt * pphi
+        );
+
+        float dp_th = -0.5 * (
+            dg_dth[0] * pt * pt +
+            dg_dth[1] * pr * pr +
+            dg_dth[2] * pth * pth +
+            dg_dth[3] * pphi * pphi +
+            2.0 * dg_dth[4] * pt * pphi
+        );
+
+        // 3. Dynamic Step Sizing (Adaptive Integration)
+        float dlambda = 0.005 * (ray.x.y * ray.x.y);
+
+        // 4. Symplectic Euler Step A: Update Momentum
+        ray.p.y += dp_r * dlambda;
+        ray.p.z += dp_th * dlambda;
+
+        float pr_new = ray.p.y;
+        float pth_new = ray.p.z;
+
+        // 5. Symplectic Euler Step B: Update Position
+        float dx_t   = g[0] * pt + g[4] * pphi;
+        float dx_r   = g[1] * pr_new;
+        float dx_th  = g[2] * pth_new;
+        float dx_phi = g[3] * pphi + g[4] * pt;
+
+        ray.x.x += dx_t * dlambda;
+        ray.x.y += dx_r * dlambda;
+        ray.x.z += dx_th * dlambda;
+        ray.x.w += dx_phi * dlambda;
+
+        // 6. Polar Singularity Protection (Gimbal Lock Fix)
+        const float EPS = 1e-5;
+        const float PI = 3.14159265359;
+
+        if (ray.x.z < EPS) {
+            ray.x.z = EPS;
+            ray.p.z *= -1.0;
+        } else if (ray.x.z > PI - EPS) {
+            ray.x.z = PI - EPS;
+            ray.p.z *= -1.0;
+        }
+
+        // --- Escape Condition (Fly away into space) ---
+        if (ray.x.y > R_ESCAPE) {
+            ray.active_flag = 0.0;
+            ray.doppler = 0.0; // Flag to the renderer that this is the background
+            break;
+        }
+
+        // --- 7. Surface Collision & Analytical Doppler ---
+        float oblateness = (star.R_eq * star.Omega * star.Omega) / (2.0 * star.M);
+        float R_surf = star.R_eq * (1.0 - oblateness * cos(ray.x.z) * cos(ray.x.z));
+
+        if (ray.x.y <= R_surf) {
+            ray.active_flag = 0.0;
+
+            float r_hit = ray.x.y;
+            float th_hit = ray.x.z;
+            float sth = sin(th_hit);
+            float cth = cos(th_hit);
+
+            float a = star.J / star.M;
+            float Sigma_cov = r_hit * r_hit + a * a * cth * cth;
+            
+            float g_tt_cov = -(1.0 - 2.0 * star.M * r_hit / Sigma_cov);
+            float g_tphi_cov = -2.0 * star.M * r_hit * a * sth * sth / Sigma_cov;
+            float g_phiphi_cov = (r_hit * r_hit + a * a + 2.0 * star.M * r_hit * a * a * sth * sth / Sigma_cov) * sth * sth;
+            
+            float Q_K = star.J * star.J / star.M;
+            float dQ = star.Q - Q_K;
+            float P2_cov = 0.5 * (3.0 * cth * cth - 1.0);
+            float f_cov = 1.0 - 2.0 * star.M / r_hit;
+            
+            // Apply Quadrupole anomaly
+            g_tt_cov += f_cov * (2.0 * dQ * P2_cov / (r_hit * r_hit * r_hit));
+
+            float u_t_surf = 1.0 / sqrt(-(g_tt_cov + 2.0 * star.Omega * g_tphi_cov + star.Omega * star.Omega * g_phiphi_cov));
+
+            ray.doppler = ray.p.x / (u_t_surf * (ray.p.x + star.Omega * ray.p.w));
+            break;
+        }
+    }
+
+    // Write final state back to global memory
+    rays[index] = ray;
+}

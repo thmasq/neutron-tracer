@@ -1,0 +1,83 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform CameraData {
+    mat4 invViewProj;  // Combined Inverse View-Projection Matrix
+    vec3 cameraPos;    // Camera position in world space
+    float R_bound;     // The boundary radius where gravity begins (e.g., 50.0 * M)
+    uint resX;         // Screen width
+    uint resY;         // Screen height
+} cam;
+
+struct RayState {
+    vec4 x; // [t, r, theta, phi]
+    vec4 p; // [p_t, p_r, p_theta, p_phi]
+    float active_flag;
+    float doppler;
+};
+
+layout(std430, set = 0, binding = 1) buffer RayBuffer {
+    RayState rays[];
+};
+
+void main() {
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (pixel.x >= cam.resX || pixel.y >= cam.resY) return;
+    
+    uint index = pixel.y * cam.resX + pixel.x;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(cam.resX, cam.resY);
+    
+    vec2 ndc = uv * 2.0 - 1.0; 
+    
+    vec4 target = cam.invViewProj * vec4(ndc, 1.0, 1.0);
+    vec3 ray_dir = normalize(target.xyz / target.w - cam.cameraPos);
+    vec3 ray_ori = cam.cameraPos;
+
+    float a = dot(ray_dir, ray_dir);
+    float b = 2.0 * dot(ray_ori, ray_dir);
+    float c = dot(ray_ori, ray_ori) - (cam.R_bound * cam.R_bound);
+
+    float discriminant = b * b - 4.0 * a * c;
+
+    if (discriminant < 0.0) {
+        rays[index].active_flag = 0.0;
+        rays[index].doppler = 0.0;
+        return;
+    }
+
+    float t = (-b - sqrt(discriminant)) / (2.0 * a);
+    if (t < 0.0) t = (-b + sqrt(discriminant)) / (2.0 * a);
+    
+    if (t < 0.0) {
+        rays[index].active_flag = 0.0;
+        rays[index].doppler = 0.0;
+        return;
+    }
+
+    vec3 pos_cartesian = ray_ori + t * ray_dir;
+
+    float r = length(pos_cartesian);
+    float theta = acos(pos_cartesian.z / r);
+    float phi = atan(pos_cartesian.y, pos_cartesian.x);
+
+    vec3 e_r   = vec3(sin(theta)*cos(phi), sin(theta)*sin(phi), cos(theta));
+    vec3 e_th  = vec3(cos(theta)*cos(phi), cos(theta)*sin(phi), -sin(theta));
+    vec3 e_phi = vec3(-sin(phi), cos(phi), 0.0);
+
+    // Because r = 50M is very far away, we approximate spacetime as flat (Minkowski).
+    // To get the covariant momentum p_mu, we project the Cartesian ray direction 
+    // onto the spherical basis and multiply by the spherical metric scale factors.
+    float p_t   = -1.0;
+    float p_r   = dot(ray_dir, e_r);
+    float p_th  = r * dot(ray_dir, e_th);
+    float p_phi = r * sin(theta) * dot(ray_dir, e_phi);
+
+    RayState init_ray;
+    init_ray.x = vec4(0.0, r, theta, phi);
+    init_ray.p = vec4(p_t, p_r, p_th, p_phi);
+    init_ray.active_flag = 1.0;
+    init_ray.doppler = 1.0;
+
+    rays[index] = init_ray;
+}
