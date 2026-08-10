@@ -42,7 +42,7 @@ pub struct RayState {
     pub radiance_transmittance: [f32; 4], // xyz = accumulated color, w = transmittance
     pub active_flag: f32,
     pub doppler: f32,
-    pub _padding: [f32; 2],
+    pub extra: [f32; 2], // [L.y, L.z]
 }
 
 #[repr(C)]

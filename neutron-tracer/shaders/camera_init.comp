@@ -10,12 +10,12 @@ layout(set = 0, binding = 0) uniform CameraData {
 } cam;
 
 struct RayState {
-    vec4 x; // [t, r, theta, phi]
-    vec4 p; // [p_t, p_r, p_theta, p_phi]
+    vec4 x; // [t, r, n.x, n.y]
+    vec4 p; // [p_t, p_r, n.z, L.x]
     vec4 radiance_transmittance;
     float active_flag;
     float doppler;
-    vec2 _padding;
+    vec2 extra; // [L.y, L.z]
 };
 
 layout(std430, set = 0, binding = 1) buffer RayBuffer {
@@ -25,13 +25,13 @@ layout(std430, set = 0, binding = 1) buffer RayBuffer {
 void main() {
     uvec2 pixel = gl_GlobalInvocationID.xy;
     if (pixel.x >= cam.resX || pixel.y >= cam.resY) return;
-    
+
     uint index = pixel.y * cam.resX + pixel.x;
 
     vec2 uv = (vec2(pixel) + 0.5) / vec2(cam.resX, cam.resY);
-    
-    vec2 ndc = uv * 2.0 - 1.0; 
-    
+
+    vec2 ndc = uv * 2.0 - 1.0;
+
     vec4 target = cam.invViewProj * vec4(ndc, 1.0, 1.0);
     vec3 ray_dir = normalize(target.xyz / target.w - cam.cameraPos);
     vec3 ray_ori = cam.cameraPos;
@@ -50,7 +50,7 @@ void main() {
 
     float t = (-b - sqrt(discriminant)) / (2.0 * a);
     if (t < 0.0) t = (-b + sqrt(discriminant)) / (2.0 * a);
-    
+
     if (t < 0.0) {
         rays[index].active_flag = 0.0;
         rays[index].doppler = 0.0;
@@ -60,27 +60,20 @@ void main() {
     vec3 pos_cartesian = ray_ori + t * ray_dir;
 
     float r = length(pos_cartesian);
-    float theta = acos(pos_cartesian.z / r);
-    float phi = atan(pos_cartesian.y, pos_cartesian.x);
+    vec3 n = pos_cartesian / r;
 
-    vec3 e_r   = vec3(sin(theta)*cos(phi), sin(theta)*sin(phi), cos(theta));
-    vec3 e_th  = vec3(cos(theta)*cos(phi), cos(theta)*sin(phi), -sin(theta));
-    vec3 e_phi = vec3(-sin(phi), cos(phi), 0.0);
+    vec3 L = r * cross(n, ray_dir);
 
-    // Because r = 50M is very far away, we approximate spacetime as flat (Minkowski).
-    // To get the covariant momentum p_mu, we project the Cartesian ray direction 
-    // onto the spherical basis and multiply by the spherical metric scale factors.
-    float p_t   = -1.0;
-    float p_r   = dot(ray_dir, e_r);
-    float p_th  = r * dot(ray_dir, e_th);
-    float p_phi = r * sin(theta) * dot(ray_dir, e_phi);
+    float p_t = -1.0;
+    float p_r = dot(ray_dir, n);
 
     RayState init_ray;
-    init_ray.x = vec4(0.0, r, theta, phi);
-    init_ray.p = vec4(p_t, p_r, p_th, p_phi);
+    init_ray.x = vec4(0.0, r, n.x, n.y);
+    init_ray.p = vec4(p_t, p_r, n.z, L.x);
+    init_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
     init_ray.active_flag = 1.0;
     init_ray.doppler = 1.0;
-    init_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
+    init_ray.extra = vec2(L.y, L.z);
 
     rays[index] = init_ray;
 }

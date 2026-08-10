@@ -13,12 +13,12 @@ layout(set = 0, binding = 0) uniform StarPhysics {
 } star;
 
 struct RayState {
-    vec4 x; // [t, r, theta, phi]
-    vec4 p; // [p_t, p_r, p_theta, p_phi]
+    vec4 x; // [t, r, n_x, n_y]
+    vec4 p; // [p_t, p_r, n_z, L_x]
     vec4 radiance_transmittance; // xyz = radiance, w = transmittance
     float active_flag;
     float doppler; // Stores the final Doppler/redshift color scale
-    vec2 _padding;
+    vec2 extra; // [L_y, L_z] (Repurposes previous _padding)
 };
 
 layout(std430, set = 0, binding = 1) buffer RayBuffer {
@@ -41,95 +41,89 @@ layout(set = 0, binding = 2) uniform ShadingData {
 } shade;
 
 // --- Unified Physics Evaluator ---
-void EvaluatePhysics(float r, float theta, out float g[5], out float dg_dr[5], out float dg_dth[5]) {
+void EvaluatePhysics(float r, float n_z, float p_t, float p_r, float L_sq, float L_z,
+                     out float g_rr_out, out float dp_r_out, out float dx_t_out,
+                     out float F_z_out, out float Omega_out, out float omega_z_out) {
     float M = star.M;
     float J = star.J;
     float Q = star.Q;
 
     // CSE Temporary Variables
-    float x0 = ((M)*(M));
-    float x1 = ((r)*(r));
-    float x2 = x0*x1;
-    float x3 = ((J)*(J));
-    float x4 = cos(theta);
-    float x5 = ((x4)*(x4));
-    float x6 = x2 + x3*x5;
-    float x7 = ((M)*(M)*(M));
-    float x8 = 2.0*r;
-    float x9 = -x7*x8;
-    float x10 = x2 + x3;
-    float x11 = x10 + x9;
-    float x12 = x11*x6;
-    float x13 = 3.0*x5 - 1.0;
-    float x14 = -M*Q + x3;
-    float x15 = x13*x14;
-    float x16 = sin(theta);
-    float x17 = ((x16)*(x16));
-    float x18 = x17*x3;
-    float x19 = -((x10)*(x10)) + x11*x18;
-    float x20 = 2.0*M;
-    float x21 = -r;
-    float x22 = x20 + x21;
-    float x23 = M*x1*x22;
-    float x24 = x19*x23;
-    float x25 = 1.0/x6;
-    float x26 = 1.0/M;
-    float x27 = x25*x26;
-    float x28 = 1.0/x11;
-    float x29 = x28/(x1*x22);
-    float x30 = ((r)*(r)*(r)*(r));
-    float x31 = 1.0/x30;
-    float x32 = x11*x30;
-    float x33 = M*x32;
-    float x34 = x15*x22;
-    float x35 = x0*x25;
-    float x36 = x6 + x9;
-    float x37 = 1.0/x17;
-    float x38 = ((M)*(M)*(M)*(M));
-    float x39 = x38*x8;
-    float x40 = ((r)*(r)*(r));
-    float x41 = ((x22)*(x22));
-    float x42 = ((x11)*(x11));
-    float x43 = 1.0/x42;
-    float x44 = ((x6)*(x6));
-    float x45 = x15*x20*x44;
-    float x46 = 2.0*x7;
-    float x47 = x41*x46;
-    float x48 = M + x21;
-    float x49 = 1.0/x44;
-    float x50 = x26*x49;
-    float x51 = ((r)*(r)*(r)*(r)*(r));
-    float x52 = 2.0*x11;
-    float x53 = x48*x6;
-    float x54 = 3.0*x44;
-    float x55 = x36*x6;
-    float x56 = 2.0*x49;
-    float x57 = x38*x43*x56;
-    float x58 = x14*x54;
-    float x59 = x16*x4;
-    float x60 = 2.0*x50*x59;
-    float x61 = x0*x56;
+    float x0 = ((r)*(r)*(r)*(r));
+    float x1 = 1.0/x0;
+    float x2 = ((M)*(M)*(M));
+    float x3 = 2.0*r;
+    float x4 = ((J)*(J));
+    float x5 = ((M)*(M));
+    float x6 = ((r)*(r));
+    float x7 = x5*x6;
+    float x8 = x4 + x7;
+    float x9 = -x2*x3 + x8;
+    float x10 = x0*x9;
+    float x11 = M*x10;
+    float x12 = 2.0*M;
+    float x13 = -r;
+    float x14 = x12 + x13;
+    float x15 = ((n_z)*(n_z));
+    float x16 = x15*x4 + x7;
+    float x17 = -M*Q + x4;
+    float x18 = x17*(3.0*x15 - 1.0);
+    float x19 = x16*x18;
+    float x20 = 1.0/x16;
+    float x21 = 1.0/M;
+    float x22 = x20*x21;
+    float x23 = ((r)*(r)*(r)*(r)*(r));
+    float x24 = ((x14)*(x14));
+    float x25 = ((x9)*(x9));
+    float x26 = x24*x25;
+    float x27 = ((r)*(r)*(r)*(r)*(r)*(r));
+    float x28 = ((M)*(M)*(M)*(M)*(M));
+    float x29 = x27*x28;
+    float x30 = x24*x9;
+    float x31 = J*L_z;
+    float x32 = 4.0*p_t;
+    float x33 = ((M)*(M)*(M)*(M)*(M)*(M)*(M))*x31*x32;
+    float x34 = x4*x9;
+    float x35 = ((L_z)*(L_z));
+    float x36 = x24*x35;
+    float x37 = M + x13;
+    float x38 = x16*x23;
+    float x39 = x28*x38;
+    float x40 = 2.0*x31;
+    float x41 = ((p_r)*(p_r));
+    float x42 = 2.0*x2;
+    float x43 = x42*x9;
+    float x44 = x37*x42;
+    float x45 = ((x16)*(x16));
+    float x46 = x12*x18*x45;
+    float x47 = 3.0*x45;
+    float x48 = x14*x18*x47;
+    float x49 = ((x8)*(x8));
+    float x50 = x15 - 1.0;
+    float x51 = x4*x50;
+    float x52 = x49 + x51*x9;
+    float x53 = x24*x52;
+    float x54 = ((r)*(r)*(r));
+    float x55 = x16*x54;
+    float x56 = ((p_t)*(p_t))*x6;
+    float x57 = x21/x45;
+    float x58 = x14*x28;
+    float x59 = M*x6;
+    float x60 = 1.0/x9;
+    float x61 = x60/x14;
+    float x62 = x14*x2;
+    float x63 = -x14;
+    float x64 = -x17*x47;
+    float x65 = x59*x63;
+    float x66 = x20*x5;
 
-    // Inverse Metric (g^mu_nu)
-    g[0] = x27*x29*(-x12*x15 + x24);
-    g[1] = x27*x31*(x33 - x34*x6);
-    g[2] = x35;
-    g[3] = x28*x35*x36*x37;
-    g[4] = -J*x25*x28*x39;
-
-    // Derivatives w.r.t r
-    dg_dr[0] = x43*x50*(-x12*x40*x47*(x10*x8 + x18*x48) + 3.0*x13*x14*x22*x42*x44 - x19*x32*x47 + 2.0*x19*x40*x41*x48*x6*x7 - x42*x45)/(x40*x41);
-    dg_dr[1] = -x50*(((r)*(r)*(r)*(r)*(r)*(r))*x52*x7 - x34*x54 - x45 + x46*x51*x53)/x51;
-    dg_dr[2] = -x39*x49;
-    dg_dr[3] = -x37*x57*(r*x11*x36 + x12*x48 - x48*x55);
-    dg_dr[4] = -J*x57*(x0*x53*x8 + x12 - x2*x52);
-
-    // Derivatives w.r.t theta
-    dg_dth[0] = x29*x60*(x11*x58 + x12*x23*x3 + x24*x3);
-    dg_dth[1] = x31*x60*(x22*x58 + x3*x33);
-    dg_dth[2] = x3*x59*x61;
-    dg_dth[3] = -x28*x4*x61*(-x18*x36 + x18*x6 + x55)/((x16)*(x16)*(x16));
-    dg_dth[4] = -4.0*((J)*(J)*(J))*r*x28*x38*x49*x59;
+    // Resolved Hamiltonian Derivatives
+    g_rr_out = x1*x22*(x11 - x14*x19);
+    dp_r_out = x57*(L_sq*x26*x29 + p_t*x30*x39*x40 - ((r)*(r)*(r)*(r)*(r)*(r)*(r))*x30*x33 + x16*x24*x27*x33*x37 + 0.5*x26*x41*(x27*x43 + x38*x44 - x46 - x48) - x29*x34*x36 + x36*x37*x39*x4 - 0.5*x56*(x10*x42*x53 + x24*x43*x55*(-x3*x8 + x37*x51) - x25*x46 + x25*x48 - x44*x53*x55))/(x23*x24*x25);
+    dx_t_out = -x22*x61*(p_t*(x14*x52*x59 + x19*x9) + x40*x54*x58)/x6;
+    F_z_out  = n_z*x1*x57*x61*(((J)*(J)*(J)*(J))*x0*x35*x62 + ((J)*(J)*(J))*L_z*x23*x32*x58 - L_sq*x10*x4*x62 - x14*x41*x9*(x11*x4 + x63*x64) + x56*(x16*x34*x65 + x4*x65*(-x34*x50 - x49) + x64*x9));
+    Omega_out = x66;
+    omega_z_out = -J*x60*x66*(p_t*x3*x5 + x31);
 }
 
 // --- Main Compute Kernel ---
@@ -139,63 +133,52 @@ void main() {
     RayState ray = rays[index];
     if (ray.active_flag < 0.5) return;
 
-    // MAX_STEPS protects the GPU from freezing and OS driver crashes.
     const int MAX_STEPS = 2500;
-
-    // The escape radius. Once a ray gets this far away, gravity is negligible.
     const float R_ESCAPE = 50.0 * star.M;
+    const vec3 z_hat = vec3(0.0, 0.0, 1.0);
 
     for (int step = 0; step < MAX_STEPS; step++) {
-        float g[5], dg_dr[5], dg_dth[5];
-
-        // 1. Evaluate Physics at current position
-        EvaluatePhysics(ray.x.y, ray.x.z, g, dg_dr, dg_dth);
+        // Load packed 3D state
+        float t = ray.x.x;
+        float r = ray.x.y;
+        vec3 n = vec3(ray.x.z, ray.x.w, ray.p.z);
 
         float pt = ray.p.x;
         float pr = ray.p.y;
-        float pth = ray.p.z;
-        float pphi = ray.p.w;
+        vec3 L = vec3(ray.p.w, ray.extra.x, ray.extra.y);
 
-        // 2. Calculate momentum derivatives (dp/dlambda)
-        float dp_r = -0.5 * (
-            dg_dr[0] * pt * pt +
-            dg_dr[1] * pr * pr +
-            dg_dr[2] * pth * pth +
-            dg_dr[3] * pphi * pphi +
-            2.0 * dg_dr[4] * pt * pphi
-        );
+        float L_sq = dot(L, L);
+        float L_z = L.z;
 
-        float dp_th = -0.5 * (
-            dg_dth[0] * pt * pt +
-            dg_dth[1] * pr * pr +
-            dg_dth[2] * pth * pth +
-            dg_dth[3] * pphi * pphi +
-            2.0 * dg_dth[4] * pt * pphi
-        );
+        float g_rr_val, dp_r_val, dx_t_val, F_z_val, Omega_val, omega_z_val;
 
-        // 3. Dynamic Step Sizing (Adaptive Integration)
-        float dlambda = 0.005 * (ray.x.y * ray.x.y);
+        // 1. Evaluate Physics at current position
+        EvaluatePhysics(r, n.z, pt, pr, L_sq, L_z, g_rr_val, dp_r_val, dx_t_val, F_z_val, Omega_val, omega_z_val);
 
-        // 4. Symplectic Euler Step A: Update Momentum
-        ray.p.y += dp_r * dlambda;
-        ray.p.z += dp_th * dlambda;
+        // 2. Dynamic Step Sizing
+        float dlambda = 0.005 * (r * r);
 
-        float pr_new = ray.p.y;
-        float pth_new = ray.p.z;
+        // 3. Symplectic Euler Step A: Update Momenta
+        pr += dp_r_val * dlambda;
 
-        // 5. Symplectic Euler Step B: Update Position
-        float dx_t   = g[0] * pt + g[4] * pphi;
-        float dx_r   = g[1] * pr_new;
-        float dx_th  = g[2] * pth_new;
-        float dx_phi = g[3] * pphi + g[4] * pt;
+        vec3 dL = F_z_val * cross(n, z_hat) + omega_z_val * cross(z_hat, L);
+        L += dL * dlambda;
 
-        ray.x.x += dx_t * dlambda;
-        ray.x.y += dx_r * dlambda;
-        ray.x.z += dx_th * dlambda;
-        ray.x.w += dx_phi * dlambda;
+        // Prevent accumulated numerical drift before position update
+        L -= dot(L, n) * n;
 
-        // --- 6. Volumetric Jet Integration ---
-        // Locate the wobbling magnetic pole
+        // 4. Symplectic Euler Step B: Update Positions
+        t += dx_t_val * dlambda;
+        r += g_rr_val * pr * dlambda; // Uses the updated pr for Symplectic stability!
+
+        vec3 dn = Omega_val * cross(L, n) + omega_z_val * cross(z_hat, n);
+        n += dn * dlambda;
+
+        // Re-normalize and perfectly snap back to the sphere/tangent manifold
+        n = normalize(n);
+        L -= dot(L, n) * n;
+
+        // --- 5. Volumetric Jet Integration ---
         float t_spin = shade.Omega_spin * shade.simTime;
         float t_prec = shade.Omega_prec * shade.simTime;
 
@@ -220,44 +203,39 @@ void main() {
             M_tilted.z
         ));
 
-        // Check alignment of current ray position with the magnetic axis
-        vec3 ray_pos_norm = normalize(vec3(sin(ray.x.z)*cos(ray.x.w), sin(ray.x.z)*sin(ray.x.w), cos(ray.x.z)));
-        float alignment = dot(ray_pos_norm, mag_pole);
+        // The position vector n IS the normalized ray position!
+        float alignment = dot(n, mag_pole);
         float abs_alignment = abs(alignment);
 
-        // Evaluate Densities
         float pulsar_density = 0.0;
         if (shade.has_pulsar > 0.5) {
-            float beam_width = 0.03; // Very narrow beam
-            pulsar_density = exp(-pow((1.0 - abs_alignment) / beam_width, 2.0)) * pow(star.R_eq / ray.x.y, 4.0);
+            float beam_width = 0.03;
+            pulsar_density = exp(-pow((1.0 - abs_alignment) / beam_width, 2.0)) * pow(star.R_eq / r, 4.0);
         }
 
         float accretion_density = 0.0;
         if (shade.has_accretion > 0.5) {
-            float jet_width = 0.15; // Wider funnel
-            accretion_density = exp(-pow((1.0 - abs_alignment) / jet_width, 2.0)) * pow(star.R_eq / ray.x.y, 2.5);
+            float jet_width = 0.15;
+            accretion_density = exp(-pow((1.0 - abs_alignment) / jet_width, 2.0)) * pow(star.R_eq / r, 2.5);
         }
 
         float total_density = pulsar_density * 5.0 + accretion_density * 2.0;
 
         if (total_density > 1e-4) {
-            // Relativistic Kinematics (Outward flow along poles)
-            float Gamma = mix(2.0, 8.0, pulsar_density / (total_density + 1e-5)); // Pulsar beam moves much faster
+            float Gamma = mix(2.0, 8.0, pulsar_density / (total_density + 1e-5));
             float v_r = sqrt(1.0 - 1.0/(Gamma*Gamma)) * sign(alignment);
 
-            // Simplified 4-velocity of the plasma
             float u_t = Gamma;
             float u_r = Gamma * v_r;
             float u_phi = Gamma * shade.Omega_spin;
 
-            // Doppler Beaming (Brightness depends on view angle relative to plasma flow)
-            float p_dot_u = pt * u_t + pr * u_r + pphi * u_phi;
+            // L.z represents azimuthal momentum p_phi
+            float p_dot_u = pt * u_t + pr * u_r + L.z * u_phi;
             float g_factor = abs(pt / (p_dot_u + 1e-6));
             float beaming = pow(g_factor, 3.0);
 
-            // Emission and Accumulation
-            vec3 pulsar_color = vec3(0.1, 0.4, 1.0) * pulsar_density * beaming;       // Intense Blue
-            vec3 accretion_color = vec3(1.0, 0.3, 0.05) * accretion_density * beaming; // Fiery Orange
+            vec3 pulsar_color = vec3(0.1, 0.4, 1.0) * pulsar_density * beaming;
+            vec3 accretion_color = vec3(1.0, 0.3, 0.05) * accretion_density * beaming;
 
             vec3 emission = (pulsar_color + accretion_color) * 80.0;
             float absorption = total_density * 0.1;
@@ -266,58 +244,58 @@ void main() {
             ray.radiance_transmittance.a *= exp(-absorption * dlambda);
         }
 
-        // 7. Polar Singularity Protection (Gimbal Lock Fix)
-        if (ray.x.z < EPS) {
-            ray.x.z = EPS;
-            ray.p.z *= -1.0;
-            ray.x.w += PI;
-        } else if (ray.x.z > PI - EPS) {
-            ray.x.z = PI - EPS;
-            ray.p.z *= -1.0;
-            ray.x.w += PI;
-        }
-
-        // --- Escape Condition (Fly away into space) ---
-        if (ray.x.y > R_ESCAPE) {
+        // --- Escape Condition ---
+        if (r > R_ESCAPE) {
             ray.active_flag = 0.0;
-            ray.doppler = 0.0; // Flag to the renderer that this is the background
+            ray.doppler = 0.0;
             break;
         }
 
-        // --- 8. Surface Collision & Analytical Doppler ---
+        // --- 6. Surface Collision & Analytical Doppler ---
         float oblateness = (star.R_eq * star.Omega * star.Omega) / (2.0 * star.M);
-        float R_surf = star.R_eq * (1.0 - oblateness * cos(ray.x.z) * cos(ray.x.z));
+        float cth_hit = n.z;
+        float R_surf = star.R_eq * (1.0 - oblateness * cth_hit * cth_hit);
 
-        if (ray.x.y <= R_surf) {
+        if (r <= R_surf) {
             ray.active_flag = 0.0;
 
-            float r_hit = ray.x.y;
-            float th_hit = ray.x.z;
-            float sth = sin(th_hit);
-            float cth = cos(th_hit);
+            float r_hit = r;
+            float sth2 = 1.0 - cth_hit * cth_hit;
 
             float a = star.J / star.M;
-            float Sigma_cov = r_hit * r_hit + a * a * cth * cth;
+            float Sigma_cov = r_hit * r_hit + a * a * cth_hit * cth_hit;
 
             float g_tt_cov = -(1.0 - 2.0 * star.M * r_hit / Sigma_cov);
-            float g_tphi_cov = -2.0 * star.M * r_hit * a * sth * sth / Sigma_cov;
-            float g_phiphi_cov = (r_hit * r_hit + a * a + 2.0 * star.M * r_hit * a * a * sth * sth / Sigma_cov) * sth * sth;
+            float g_tphi_cov = -2.0 * star.M * r_hit * a * sth2 / Sigma_cov;
+            float g_phiphi_cov = (r_hit * r_hit + a * a + 2.0 * star.M * r_hit * a * a * sth2 / Sigma_cov) * sth2;
 
             float Q_K = star.J * star.J / star.M;
             float dQ = star.Q - Q_K;
-            float P2_cov = 0.5 * (3.0 * cth * cth - 1.0);
+            float P2_cov = 0.5 * (3.0 * cth_hit * cth_hit - 1.0);
             float f_cov = 1.0 - 2.0 * star.M / r_hit;
 
-            // Apply Quadrupole anomaly
             g_tt_cov += f_cov * (2.0 * dQ * P2_cov / (r_hit * r_hit * r_hit));
 
             float u_t_surf = 1.0 / sqrt(-(g_tt_cov + 2.0 * star.Omega * g_tphi_cov + star.Omega * star.Omega * g_phiphi_cov));
 
-            ray.doppler = ray.p.x / (u_t_surf * (ray.p.x + star.Omega * ray.p.w));
+            ray.doppler = pt / (u_t_surf * (pt + star.Omega * L.z));
             break;
         }
+
+        // Write the new packed vector state back
+        ray.x.x = t;
+        ray.x.y = r;
+        ray.x.z = n.x;
+        ray.x.w = n.y;
+
+        ray.p.x = pt;
+        ray.p.y = pr;
+        ray.p.z = n.z;
+        ray.p.w = L.x;
+
+        ray.extra.x = L.y;
+        ray.extra.y = L.z;
     }
 
-    // Write final state back to global memory
     rays[index] = ray;
 }
