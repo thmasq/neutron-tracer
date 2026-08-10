@@ -12,8 +12,10 @@ layout(set = 0, binding = 0) uniform CameraData {
 struct RayState {
     vec4 x; // [t, r, theta, phi]
     vec4 p; // [p_t, p_r, p_theta, p_phi]
+    vec4 radiance_transmittance;
     float active_flag;
     float doppler;
+    vec2 _padding;
 };
 
 layout(std430, set = 0, binding = 1) buffer RayBuffer {
@@ -78,6 +80,7 @@ void main() {
     init_ray.p = vec4(p_t, p_r, p_th, p_phi);
     init_ray.active_flag = 1.0;
     init_ray.doppler = 1.0;
+    init_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
 
     rays[index] = init_ray;
 }

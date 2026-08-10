@@ -131,6 +131,9 @@ def main():
     replacements, reduced_exprs = sp.cse(all_expressions, optimizations="basic")
 
     glsl_source = """#version 450
+const float EPS = 1e-5;
+const float PI = 3.14159265359;
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform StarPhysics {
@@ -144,13 +147,30 @@ layout(set = 0, binding = 0) uniform StarPhysics {
 struct RayState {
     vec4 x; // [t, r, theta, phi]
     vec4 p; // [p_t, p_r, p_theta, p_phi]
+    vec4 radiance_transmittance; // xyz = radiance, w = transmittance
     float active_flag;
     float doppler; // Stores the final Doppler/redshift color scale
+    vec2 _padding;
 };
 
 layout(std430, set = 0, binding = 1) buffer RayBuffer {
     RayState rays[];
 };
+
+layout(set = 0, binding = 2) uniform ShadingData {
+    float Omega_spin;
+    float Omega_prec;
+    float simTime;
+    float magInclination;
+    float precAngle;
+    float T_base;
+    float T_pole;
+    float has_pulsar;
+    float has_accretion;
+    uint resX;
+    uint resY;
+    uint _padding;
+} shade;
 
 // --- Unified Physics Evaluator ---
 void EvaluatePhysics(float r, float theta, out float g[5], out float dg_dr[5], out float dg_dth[5]) {
@@ -186,9 +206,9 @@ void main() {
 
     // MAX_STEPS protects the GPU from freezing and OS driver crashes.
     const int MAX_STEPS = 2500;
-    
+
     // The escape radius. Once a ray gets this far away, gravity is negligible.
-    const float R_ESCAPE = 50.0 * star.M; 
+    const float R_ESCAPE = 50.0 * star.M;
 
     for (int step = 0; step < MAX_STEPS; step++) {
         float g[5], dg_dr[5], dg_dth[5];
@@ -239,16 +259,87 @@ void main() {
         ray.x.z += dx_th * dlambda;
         ray.x.w += dx_phi * dlambda;
 
-        // 6. Polar Singularity Protection (Gimbal Lock Fix)
-        const float EPS = 1e-5;
-        const float PI = 3.14159265359;
+        // --- 6. Volumetric Jet Integration ---
+        // Locate the wobbling magnetic pole
+        float t_spin = shade.Omega_spin * shade.simTime;
+        float t_prec = shade.Omega_prec * shade.simTime;
 
+        vec3 M_axis = vec3(
+            sin(shade.magInclination) * cos(t_spin),
+            sin(shade.magInclination) * sin(t_spin),
+            cos(shade.magInclination)
+        );
+        float cos_chi = cos(shade.precAngle);
+        float sin_chi = sin(shade.precAngle);
+        vec3 M_tilted = vec3(
+            M_axis.x * cos_chi + M_axis.z * sin_chi,
+            M_axis.y,
+            -M_axis.x * sin_chi + M_axis.z * cos_chi
+        );
+
+        float cos_p = cos(t_prec);
+        float sin_p = sin(t_prec);
+        vec3 mag_pole = normalize(vec3(
+            M_tilted.x * cos_p - M_tilted.y * sin_p,
+            M_tilted.x * sin_p + M_tilted.y * cos_p,
+            M_tilted.z
+        ));
+
+        // Check alignment of current ray position with the magnetic axis
+        vec3 ray_pos_norm = normalize(vec3(sin(ray.x.z)*cos(ray.x.w), sin(ray.x.z)*sin(ray.x.w), cos(ray.x.z)));
+        float alignment = dot(ray_pos_norm, mag_pole);
+        float abs_alignment = abs(alignment);
+
+        // Evaluate Densities
+        float pulsar_density = 0.0;
+        if (shade.has_pulsar > 0.5) {
+            float beam_width = 0.03; // Very narrow beam
+            pulsar_density = exp(-pow((1.0 - abs_alignment) / beam_width, 2.0)) * pow(star.R_eq / ray.x.y, 4.0);
+        }
+
+        float accretion_density = 0.0;
+        if (shade.has_accretion > 0.5) {
+            float jet_width = 0.15; // Wider funnel
+            accretion_density = exp(-pow((1.0 - abs_alignment) / jet_width, 2.0)) * pow(star.R_eq / ray.x.y, 2.5);
+        }
+
+        float total_density = pulsar_density * 5.0 + accretion_density * 2.0;
+
+        if (total_density > 1e-4) {
+            // Relativistic Kinematics (Outward flow along poles)
+            float Gamma = mix(2.0, 8.0, pulsar_density / (total_density + 1e-5)); // Pulsar beam moves much faster
+            float v_r = sqrt(1.0 - 1.0/(Gamma*Gamma)) * sign(alignment);
+
+            // Simplified 4-velocity of the plasma
+            float u_t = Gamma;
+            float u_r = Gamma * v_r;
+            float u_phi = Gamma * shade.Omega_spin;
+
+            // Doppler Beaming (Brightness depends on view angle relative to plasma flow)
+            float p_dot_u = pt * u_t + pr * u_r + pphi * u_phi;
+            float g_factor = abs(pt / (p_dot_u + 1e-6));
+            float beaming = pow(g_factor, 3.0);
+
+            // Emission and Accumulation
+            vec3 pulsar_color = vec3(0.1, 0.4, 1.0) * pulsar_density * beaming;       // Intense Blue
+            vec3 accretion_color = vec3(1.0, 0.3, 0.05) * accretion_density * beaming; // Fiery Orange
+
+            vec3 emission = (pulsar_color + accretion_color) * 80.0;
+            float absorption = total_density * 0.1;
+
+            ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * emission * dlambda;
+            ray.radiance_transmittance.a *= exp(-absorption * dlambda);
+        }
+
+        // 7. Polar Singularity Protection (Gimbal Lock Fix)
         if (ray.x.z < EPS) {
             ray.x.z = EPS;
             ray.p.z *= -1.0;
+            ray.x.w += PI;
         } else if (ray.x.z > PI - EPS) {
             ray.x.z = PI - EPS;
             ray.p.z *= -1.0;
+            ray.x.w += PI;
         }
 
         // --- Escape Condition (Fly away into space) ---
@@ -258,7 +349,7 @@ void main() {
             break;
         }
 
-        // --- 7. Surface Collision & Analytical Doppler ---
+        // --- 8. Surface Collision & Analytical Doppler ---
         float oblateness = (star.R_eq * star.Omega * star.Omega) / (2.0 * star.M);
         float R_surf = star.R_eq * (1.0 - oblateness * cos(ray.x.z) * cos(ray.x.z));
 
@@ -272,16 +363,16 @@ void main() {
 
             float a = star.J / star.M;
             float Sigma_cov = r_hit * r_hit + a * a * cth * cth;
-            
+
             float g_tt_cov = -(1.0 - 2.0 * star.M * r_hit / Sigma_cov);
             float g_tphi_cov = -2.0 * star.M * r_hit * a * sth * sth / Sigma_cov;
             float g_phiphi_cov = (r_hit * r_hit + a * a + 2.0 * star.M * r_hit * a * a * sth * sth / Sigma_cov) * sth * sth;
-            
+
             float Q_K = star.J * star.J / star.M;
             float dQ = star.Q - Q_K;
             float P2_cov = 0.5 * (3.0 * cth * cth - 1.0);
             float f_cov = 1.0 - 2.0 * star.M / r_hit;
-            
+
             // Apply Quadrupole anomaly
             g_tt_cov += f_cov * (2.0 * dQ * P2_cov / (r_hit * r_hit * r_hit));
 

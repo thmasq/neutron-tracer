@@ -9,6 +9,8 @@ layout(set = 0, binding = 0) uniform ShadingData {
     float precAngle;       // Chi: Angle between global Z and spin axis
     float T_base;          // Base temperature
     float T_pole;          // Hotspot temperature
+    float has_pulsar;
+    float has_accretion;
     uint resX;
     uint resY;
 } shade;
@@ -16,8 +18,10 @@ layout(set = 0, binding = 0) uniform ShadingData {
 struct RayState {
     vec4 x; // [t, r, theta, phi]
     vec4 p; // [p_t, p_r, p_theta, p_phi]
+    vec4 radiance_transmittance;
     float active_flag;
     float doppler;
+    vec2 _padding;
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer RayBuffer {
@@ -86,7 +90,10 @@ void main() {
         vec3 base_color = falseColorMap(observed_temp);
         
         float beaming_intensity = pow(g, 4.0);
-        final_color = base_color * beaming_intensity;
+        vec3 surface_color = base_color * beaming_intensity;
+        final_color = ray.radiance_transmittance.rgb + (surface_color * ray.radiance_transmittance.a);
+    } else {
+        final_color = ray.radiance_transmittance.rgb;
     }
 
     imageStore(hdrImage, ivec2(pixel), vec4(final_color, 1.0));

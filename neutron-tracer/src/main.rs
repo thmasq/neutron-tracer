@@ -39,6 +39,7 @@ pub struct CameraData {
 pub struct RayState {
     pub x: [f32; 4],
     pub p: [f32; 4],
+    pub radiance_transmittance: [f32; 4], // xyz = accumulated color, w = transmittance
     pub active_flag: f32,
     pub doppler: f32,
     pub _padding: [f32; 2],
@@ -54,6 +55,8 @@ pub struct ShadingData {
     pub prec_angle: f32,
     pub t_base: f32,
     pub t_pole: f32,
+    pub has_pulsar: f32,    // 1.0 = true, 0.0 = false
+    pub has_accretion: f32, // 1.0 = true, 0.0 = false
     pub res_x: u32,
     pub res_y: u32,
     pub _padding: [u32; 3],
@@ -236,6 +239,16 @@ impl GpuState {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -521,6 +534,10 @@ impl GpuState {
                     binding: 1,
                     resource: ray_buffer.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.shading_buffer.as_entire_binding(),
+                },
             ],
         );
 
@@ -611,6 +628,8 @@ impl GpuState {
             // ~12.8 million K (1.1 keV) for the persistent outburst hotspot.
             // You could crank this up to 9.7e7 (97 million K) to simulate its peak burst!
             t_pole: 1.28e7,
+            has_pulsar: 1.0,
+            has_accretion: 0.0,
             res_x: self.config.width,
             res_y: self.config.height,
             _padding: [0; 3],
