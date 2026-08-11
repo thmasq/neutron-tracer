@@ -20,13 +20,11 @@ pub fn update_camera(
     // Orbit the camera slowly over time
     let orbit_speed = 0.1;
     let cam_x = distance * (time * orbit_speed).cos();
-    let cam_z = distance * (time * orbit_speed).sin();
-    // Slightly elevated camera to see the poles
-    let cam_y = distance * 0.2;
-
+    let cam_y = distance * (time * orbit_speed).sin();
+    let cam_z = distance * 0.2; // Slightly elevated to see the poles
     let camera_pos = Vec3::new(cam_x, cam_y, cam_z);
-    let target = Vec3::ZERO; // Look at the star at the origin
-    let up = Vec3::Y;
+    let target = Vec3::ZERO;
+    let up = Vec3::Z; // Align camera 'up' with the Kerr metric spin axis
 
     // View Matrix
     let view = look_at_mat4(camera_pos, target, up);

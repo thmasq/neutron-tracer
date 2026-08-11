@@ -105,6 +105,10 @@ struct GpuState {
     tonemap_bg_layout: wgpu::BindGroupLayout,
     blit_bg_layout: wgpu::BindGroupLayout,
 
+    sun_view: wgpu::TextureView,
+    skybox_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+
     res_data: Option<ResDependentData>,
 }
 
@@ -252,6 +256,32 @@ impl GpuState {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
@@ -429,6 +459,18 @@ impl GpuState {
             multiview_mask: None,
         });
 
+        let sun_view = load_texture("assets/sun.png", &device, &queue);
+        let skybox_view = load_texture("assets/skybox.png", &device, &queue);
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Texture Sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
         let mut state = Self {
             surface,
             device,
@@ -449,6 +491,9 @@ impl GpuState {
             res_data: None,
             blit_pipeline,
             blit_bg_layout,
+            sun_view,
+            skybox_view,
+            sampler,
         };
 
         state.resize_resources();
@@ -537,6 +582,18 @@ impl GpuState {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: self.shading_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.sun_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.skybox_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
         );
@@ -813,4 +870,48 @@ fn main() {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();
     event_loop.run_app(&mut app).unwrap();
+}
+
+fn load_texture(path: &str, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let img = image::open(path)
+        .expect("Failed to load image")
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(path),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &img,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
