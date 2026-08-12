@@ -1,9 +1,16 @@
+mod comptime;
+
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-changed=shaders");
+    println!("cargo:rerun-if-changed=comptime");
+
+    comptime::generate_shader();
+
     let out_dir = env::var_os("OUT_DIR").unwrap();
     let shader_dir = Path::new("shaders");
 
@@ -24,6 +31,7 @@ fn main() {
                 let out_path = Path::new(&out_dir).join(file_name).with_extension("spv");
 
                 let status = Command::new("glslc")
+                .arg("-O")
     			.arg(&path)
     			.arg("-o")
     			.arg(&out_path)

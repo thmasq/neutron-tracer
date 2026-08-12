@@ -43,8 +43,17 @@ void main() {
     float discriminant = b * b - 4.0 * a * c;
 
     if (discriminant < 0.0) {
-        rays[index].active_flag = 0.0;
-        rays[index].doppler = 0.0;
+        // Ray missed the bounding sphere entirely.
+        // Start it outside the escape radius pointing outwards so it hits the skybox!
+        RayState miss_ray;
+        miss_ray.x = vec4(0.0, cam.R_bound * 2.0, ray_dir.x, ray_dir.y);
+        miss_ray.p = vec4(-1.0, 1.0, ray_dir.z, 0.0); // p_r = 1.0 (moving outward), L = 0
+        miss_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
+        miss_ray.active_flag = 1.0;
+        miss_ray.doppler = 0.0;
+        miss_ray.extra = vec2(0.0, 0.0);
+
+        rays[index] = miss_ray;
         return;
     }
 
@@ -52,8 +61,16 @@ void main() {
     if (t < 0.0) t = (-b + sqrt(discriminant)) / (2.0 * a);
 
     if (t < 0.0) {
-        rays[index].active_flag = 0.0;
-        rays[index].doppler = 0.0;
+        // Sphere is completely behind the camera. Point to skybox!
+        RayState miss_ray;
+        miss_ray.x = vec4(0.0, cam.R_bound * 2.0, ray_dir.x, ray_dir.y);
+        miss_ray.p = vec4(-1.0, 1.0, ray_dir.z, 0.0);
+        miss_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
+        miss_ray.active_flag = 1.0;
+        miss_ray.doppler = 0.0;
+        miss_ray.extra = vec2(0.0, 0.0);
+
+        rays[index] = miss_ray;
         return;
     }
 
