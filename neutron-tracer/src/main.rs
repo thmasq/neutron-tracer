@@ -132,7 +132,7 @@ impl GpuState {
             .request_device(&wgpu::DeviceDescriptor {
                 label: None,
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
+                required_limits: adapter.limits(),
                 memory_hints: Default::default(),
                 ..Default::default()
             })
@@ -660,7 +660,7 @@ impl GpuState {
     fn render(&mut self, time: f32) {
         let user_input = UserInput {
             rest_mass_solar: 1.4,
-            spin_hz: 716.0,
+            spin_hz: 0.735,
         };
         let viewport = Viewport {
             width: self.config.width,
@@ -673,7 +673,7 @@ impl GpuState {
 
         let shading_data = ShadingData {
             // Faster visual spin matching the 1.36 second period
-            omega_spin: 2.0 * std::f32::consts::PI * 716.0,
+            omega_spin: 2.0 * std::f32::consts::PI * 0.735,
             // As a young neutron star, it might have slightly more pronounced
             // free precession left over from its violent birth
             omega_prec: 0.1,

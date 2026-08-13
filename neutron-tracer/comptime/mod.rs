@@ -17,7 +17,7 @@ pub struct HamiltonianVars {
     pub m: Atom,
     pub j: Atom,
     pub q: Atom,
-    pub r: Atom,
+    pub u: Atom,
     pub n_z: Atom,
     pub p_t: Atom,
     pub p_r: Atom,
@@ -31,7 +31,7 @@ impl HamiltonianVars {
             m: parse!("M"),
             j: parse!("J"),
             q: parse!("Q"),
-            r: parse!("r"),
+            u: parse!("u"),
             n_z: parse!("n_z"),
             p_t: parse!("p_t"),
             p_r: parse!("p_r"),
@@ -49,7 +49,7 @@ impl HamiltonianVars {
             self.m.clone(),
             self.j.clone(),
             self.q.clone(),
-            self.r.clone(),
+            self.u.clone(),
             self.n_z.clone(),
             self.p_t.clone(),
             self.p_r.clone(),
@@ -59,7 +59,7 @@ impl HamiltonianVars {
     }
 }
 
-const PARAM_NAMES: [&str; 9] = ["M", "J", "Q", "r", "n_z", "p_t", "p_r", "L_sq", "L_z"];
+const PARAM_NAMES: [&str; 9] = ["M", "J", "Q", "u", "n_z", "p_t", "p_r", "L_sq", "L_z"];
 const OUTPUT_NAMES: [&str; 6] = [
     "g_rr_out",
     "dp_r_out",
@@ -81,7 +81,7 @@ pub struct Metric {
 pub fn generate_shader() {
     let vars = HamiltonianVars::new();
     let metric = build_hamiltonian(&vars);
-    let derived = differentiate(metric);
+    let derived = differentiate(metric, &vars);
     let exported = build_evaluator(&vars, &derived);
     let body = print_glsl_body(&exported);
 
@@ -109,31 +109,40 @@ pub fn generate_shader() {
 /// I-Love-Q quadrupole deviation.
 pub fn build_hamiltonian(v: &HamiltonianVars) -> Metric {
     let a = v.j.clone() / v.m.clone();
-    let sigma = v.r.clone().pow(2) + a.clone().pow(2) * v.n_z.clone().pow(2);
-    let delta = v.r.clone().pow(2) - v.m.clone() * v.r.clone() * 2 + a.clone().pow(2);
+
+    // Dimensionless modified metric terms
+    let sigma_tilde = parse!("1") + a.clone().pow(2) * v.u.clone().pow(2) * v.n_z.clone().pow(2);
+    let delta_tilde =
+        parse!("1") - v.m.clone() * v.u.clone() * 2 + a.clone().pow(2) * v.u.clone().pow(2);
 
     // Exact Kerr inverse-metric components
-    let g_tt_k = -((v.r.clone().pow(2) + a.clone().pow(2)).pow(2)
-        - a.clone().pow(2) * delta.clone() * (v.n_z.clone().pow(2) * -1 + 1))
-        / (delta.clone() * sigma.clone());
-    let g_rr_k = delta.clone() / sigma.clone();
-    let g_tphi_k = -(a.clone() * v.m.clone() * v.r.clone() * 2) / (delta.clone() * sigma.clone());
+    let g_tt_k = -((parse!("1") + a.clone().pow(2) * v.u.clone().pow(2)).pow(2)
+        - a.clone().pow(2)
+            * v.u.clone().pow(2)
+            * delta_tilde.clone()
+            * (v.n_z.clone().pow(2) * -1 + 1))
+        / (delta_tilde.clone() * sigma_tilde.clone());
+    let g_rr_k = delta_tilde.clone() / sigma_tilde.clone();
+    let g_tphi_k = -(a.clone() * v.m.clone() * v.u.clone().pow(3) * 2)
+        / (delta_tilde.clone() * sigma_tilde.clone());
 
-    // Quadrupole deviation from the Kerr value
+    // Quadrupole deviation
     let q_k = v.j.clone().pow(2) / v.m.clone();
     let d_q = v.q.clone() - q_k;
     let p2 = (v.n_z.clone().pow(2) * 3 - 1) / 2;
-    let f = v.m.clone() / v.r.clone() * -2 + 1;
+    let f = parse!("1") - v.m.clone() * v.u.clone() * 2;
 
-    let quad_term = d_q * p2 * 2 / v.r.clone().pow(3);
+    let quad_term = d_q * p2 * 2 * v.u.clone().pow(3);
     let g_tt = g_tt_k - quad_term.clone() / f.clone();
     let g_rr = g_rr_k - quad_term * f;
 
     let h = g_tt * v.p_t.clone().pow(2) / 2
         + g_tphi_k * v.p_t.clone() * v.l_z.clone()
         + g_rr.clone() * v.p_r.clone().pow(2) / 2
-        + v.l_sq.clone() / sigma.clone() / 2
-        - a.pow(2) / (delta * sigma) * v.l_z.clone().pow(2) / 2;
+        + v.l_sq.clone() * v.u.clone().pow(2) / sigma_tilde.clone() / 2
+        - a.pow(2) * v.u.clone().pow(4) / (delta_tilde.clone() * sigma_tilde.clone())
+            * v.l_z.clone().pow(2)
+            / 2;
 
     Metric { g_rr, h }
 }
@@ -149,10 +158,10 @@ pub struct DerivedFields {
 
 /// dp_r = -dH/dr, dx_t = dH/dp_t, F_z = dH/dn_z, Omega = 2 dH/dL_sq,
 /// omega_z = dH/dL_z — same as the sp.diff calls in generate_shader.py.
-pub fn differentiate(metric: Metric) -> DerivedFields {
+pub fn differentiate(metric: Metric, v: &HamiltonianVars) -> DerivedFields {
     DerivedFields {
         g_rr: metric.g_rr,
-        dp_r: -metric.h.derivative(symbol!("r")),
+        dp_r: metric.h.derivative(symbol!("u")) * v.u.clone().pow(2),
         dx_t: metric.h.derivative(symbol!("p_t")),
         f_z: metric.h.derivative(symbol!("n_z")),
         omega: metric.h.derivative(symbol!("L_sq")) * 2,

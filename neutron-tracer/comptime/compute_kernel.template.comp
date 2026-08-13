@@ -52,6 +52,7 @@ out float F_z_out, out float Omega_out, out float omega_z_out) {
     float M = star.M;
     float J = star.J;
     float Q = star.Q;
+    float u = 1.0 / r;
 
 /* __GENERATED_PHYSICS__ */}
 
@@ -62,7 +63,7 @@ void main() {
     if (ray.active_flag < 0.5) return;
 
     const int MAX_STEPS = 2500;
-    const float R_ESCAPE = 50.0 * star.M;
+    const float R_ESCAPE = 150.0 * star.M;
     const vec3 z_hat = vec3(0.0, 0.0, 1.0);
 
     for (int step = 0; step < MAX_STEPS; step++ ) {
@@ -78,13 +79,16 @@ void main() {
         float L_sq = dot(L, L);
         float L_z = L.z;
 
+        vec3 v_ray_prev_unnorm = pr * n - cross(n, L) / r;
+        float r_prev = r;
+
         float g_rr_val, dp_r_val, dx_t_val, F_z_val, Omega_val, omega_z_val;
 
         // Evaluate Physics at current position
         EvaluatePhysics(r, n.z, pt, pr, L_sq, L_z, g_rr_val, dp_r_val, dx_t_val, F_z_val, Omega_val, omega_z_val);
 
         // Linear Step Sizing to seamlessly bridge near and far-field
-        float dlambda = 0.02 * r;
+        float dlambda = min(0.02 * r * (1.0 + r / 20.0), 0.1 * r);
 
         // Symplectic Euler Step A: Update Momenta
         pr += dp_r_val * dlambda;
@@ -179,8 +183,10 @@ void main() {
         }
 
         // --- Escape Condition (Far-Field Analytical Jet & Skybox) ---
-        if (r > R_ESCAPE) {
-            vec3 v_ray = normalize(pr * n - cross(n, L) / r);
+        if (r > R_ESCAPE && pr > 0.0) {
+            vec3 v_ray_curr_unnorm = pr * n - cross(n, L) / r;
+            float fraction = clamp((R_ESCAPE - r_prev) / (r - r_prev + 1e-6), 0.0, 1.0);
+            vec3 v_ray = normalize(mix(v_ray_prev_unnorm, v_ray_curr_unnorm, fraction));
 
             float sky_phi = atan(v_ray.y, v_ray.x);
             float sky_theta = acos(v_ray.z);

@@ -2,20 +2,20 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform CameraData {
-    mat4 invViewProj;  // Combined Inverse View-Projection Matrix
-    vec3 cameraPos;    // Camera position in world space
-    float R_bound;     // The boundary radius where gravity begins (e.g., 50.0 * M)
-    uint resX;         // Screen width
-    uint resY;         // Screen height
+    mat4 invViewProj;
+    vec3 cameraPos;
+    float R_bound;
+    uint resX;
+    uint resY;
 } cam;
 
 struct RayState {
-    vec4 x; // [t, r, n.x, n.y]
-    vec4 p; // [p_t, p_r, n.z, L.x]
+    vec4 x;
+    vec4 p;
     vec4 radiance_transmittance;
     float active_flag;
     float doppler;
-    vec2 extra; // [L.y, L.z]
+    vec2 extra;
 };
 
 layout(std430, set = 0, binding = 1) buffer RayBuffer {
@@ -27,57 +27,15 @@ void main() {
     if (pixel.x >= cam.resX || pixel.y >= cam.resY) return;
 
     uint index = pixel.y * cam.resX + pixel.x;
-
     vec2 uv = (vec2(pixel) + 0.5) / vec2(cam.resX, cam.resY);
-
     vec2 ndc = uv * 2.0 - 1.0;
 
     vec4 target = cam.invViewProj * vec4(ndc, 1.0, 1.0);
     vec3 ray_dir = normalize(target.xyz / target.w - cam.cameraPos);
-    vec3 ray_ori = cam.cameraPos;
 
-    float a = dot(ray_dir, ray_dir);
-    float b = 2.0 * dot(ray_ori, ray_dir);
-    float c = dot(ray_ori, ray_ori) - (cam.R_bound * cam.R_bound);
-
-    float discriminant = b * b - 4.0 * a * c;
-
-    if (discriminant < 0.0) {
-        // Ray missed the bounding sphere entirely.
-        // Start it outside the escape radius pointing outwards so it hits the skybox!
-        RayState miss_ray;
-        miss_ray.x = vec4(0.0, cam.R_bound * 2.0, ray_dir.x, ray_dir.y);
-        miss_ray.p = vec4(-1.0, 1.0, ray_dir.z, 0.0); // p_r = 1.0 (moving outward), L = 0
-        miss_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
-        miss_ray.active_flag = 1.0;
-        miss_ray.doppler = 0.0;
-        miss_ray.extra = vec2(0.0, 0.0);
-
-        rays[index] = miss_ray;
-        return;
-    }
-
-    float t = (-b - sqrt(discriminant)) / (2.0 * a);
-    if (t < 0.0) t = (-b + sqrt(discriminant)) / (2.0 * a);
-
-    if (t < 0.0) {
-        // Sphere is completely behind the camera. Point to skybox!
-        RayState miss_ray;
-        miss_ray.x = vec4(0.0, cam.R_bound * 2.0, ray_dir.x, ray_dir.y);
-        miss_ray.p = vec4(-1.0, 1.0, ray_dir.z, 0.0);
-        miss_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
-        miss_ray.active_flag = 1.0;
-        miss_ray.doppler = 0.0;
-        miss_ray.extra = vec2(0.0, 0.0);
-
-        rays[index] = miss_ray;
-        return;
-    }
-
-    vec3 pos_cartesian = ray_ori + t * ray_dir;
-
-    float r = length(pos_cartesian);
-    vec3 n = pos_cartesian / r;
+    vec3 pos = cam.cameraPos;
+    float r = length(pos);
+    vec3 n = pos / r;
 
     vec3 L = r * cross(n, ray_dir);
 
@@ -89,7 +47,7 @@ void main() {
     init_ray.p = vec4(p_t, p_r, n.z, L.x);
     init_ray.radiance_transmittance = vec4(0.0, 0.0, 0.0, 1.0);
     init_ray.active_flag = 1.0;
-    init_ray.doppler = 1.0;
+    init_ray.doppler = 0.0;
     init_ray.extra = vec2(L.y, L.z);
 
     rays[index] = init_ray;
