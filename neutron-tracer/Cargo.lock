@@ -1157,6 +1157,7 @@ dependencies = [
  "glam",
  "image",
  "pollster",
+ "rayon",
  "symbolica",
  "wgpu",
  "winit",

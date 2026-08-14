@@ -1,5 +1,6 @@
 //! This is a one-time CPU shooting solve (bisection on central density x
 //! RK4 integration to the surface)
+use rayon::prelude::*;
 use std::f64::consts::PI;
 
 const G: f64 = 6.674_30e-8; // cm^3 g^-1 s^-2
@@ -292,14 +293,39 @@ pub fn solve_star(eos: &Eos, target_mass_solar: f64) -> StarSolution {
     let target_g = target_mass_solar * MSUN_G;
 
     let mut best = integrate_star(eos, hi);
-    for _ in 0..40 {
-        let mid = 0.5 * (lo + hi);
-        let sol = integrate_star(eos, mid);
-        best = sol.clone();
-        if sol.mass_g < target_g {
-            lo = mid;
-        } else {
-            hi = mid;
+    const NUM_POINTS: usize = 16;
+
+    for _ in 0..11 {
+        let step = (hi - lo) / (NUM_POINTS as f64);
+
+        // Probe interior points between lo and hi
+        let rhos: Vec<f64> = (1..NUM_POINTS).map(|i| lo + step * (i as f64)).collect();
+
+        let solutions: Vec<StarSolution> = rhos
+            .par_iter()
+            .map(|&rho| integrate_star(eos, rho))
+            .collect();
+
+        let mut found_bracket = false;
+
+        // Find the bracket containing our target mass
+        for (i, sol) in solutions.iter().enumerate() {
+            if sol.mass_g >= target_g {
+                hi = rhos[i];
+                if i > 0 {
+                    lo = rhos[i - 1];
+                }
+                best = sol.clone();
+                found_bracket = true;
+                break;
+            }
+        }
+
+        // If the target is heavier than all tested points,
+        // it must be between the last point and `hi`.
+        if !found_bracket {
+            lo = *rhos.last().unwrap();
+            best = solutions.last().unwrap().clone();
         }
     }
     best
