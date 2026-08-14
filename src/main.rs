@@ -14,8 +14,20 @@ fn main() {
         omega_prec: 0.1,
         mag_inclination: 0.785,
         prec_angle: 0.15,
-        t_base: 5.0e6,
-        t_pole: 1.28e7,
+
+        max_steps: 2500,
+        r_escape_mult: 150.0,
+
+        volumetric_emission_mult: 800.0,
+        surface_emission_mult: 10.0,
+        sky_emission_mult: 2.0,
+        absorption_coeff: 0.1,
+
+        pulsar_density_mult: 5.0,
+        accretion_density_mult: 2.0,
+        pulsar_gamma: 8.0,
+        accretion_gamma_max: 5.0,
+
         has_pulsar: 1.0,
         has_accretion: 0.0,
         exposure: 100.0,

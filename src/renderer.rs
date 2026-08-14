@@ -3,7 +3,6 @@
 use crate::camera::{Viewport, update_camera};
 use crate::physics::{self, UserInput};
 use crate::types::{CameraData, RayState, ShadingData, StarPhysics, TonemapParams};
-use std::f32::consts::PI;
 use std::sync::Arc;
 use wgpu::{MemoryHints, PipelineCompilationOptions};
 use winit::{
@@ -32,8 +31,18 @@ pub struct SimulationConfig {
     pub omega_prec: f32,
     pub mag_inclination: f32,
     pub prec_angle: f32,
-    pub t_base: f32,
-    pub t_pole: f32,
+
+    pub max_steps: u32,
+    pub r_escape_mult: f32,
+    pub volumetric_emission_mult: f32,
+    pub surface_emission_mult: f32,
+    pub sky_emission_mult: f32,
+    pub absorption_coeff: f32,
+    pub pulsar_density_mult: f32,
+    pub accretion_density_mult: f32,
+    pub pulsar_gamma: f32,
+    pub accretion_gamma_max: f32,
+
     pub has_pulsar: f32,
     pub has_accretion: f32,
     pub exposure: f32,
@@ -414,18 +423,28 @@ impl GpuState {
         let camera_data = update_camera(&viewport, time, 100.0, physics_data.m);
 
         let shading_data = ShadingData {
-            omega_spin: 2.0 * PI * self.sim_config.spin_hz,
+            omega_spin: 2.0 * std::f32::consts::PI * self.sim_config.spin_hz,
             omega_prec: self.sim_config.omega_prec,
             sim_time: time,
             mag_inclination: self.sim_config.mag_inclination,
             prec_angle: self.sim_config.prec_angle,
-            t_base: self.sim_config.t_base,
-            t_pole: self.sim_config.t_pole,
+
+            max_steps: self.sim_config.max_steps,
+            r_escape_mult: self.sim_config.r_escape_mult,
+            volumetric_emission_mult: self.sim_config.volumetric_emission_mult,
+            surface_emission_mult: self.sim_config.surface_emission_mult,
+            sky_emission_mult: self.sim_config.sky_emission_mult,
+            absorption_coeff: self.sim_config.absorption_coeff,
+            pulsar_density_mult: self.sim_config.pulsar_density_mult,
+            accretion_density_mult: self.sim_config.accretion_density_mult,
+            pulsar_gamma: self.sim_config.pulsar_gamma,
+            accretion_gamma_max: self.sim_config.accretion_gamma_max,
+
             has_pulsar: self.sim_config.has_pulsar,
             has_accretion: self.sim_config.has_accretion,
             res_x: self.config.width,
             res_y: self.config.height,
-            _padding: [0; 3],
+            _padding: [0; 1],
         };
 
         let tonemap_params = TonemapParams {

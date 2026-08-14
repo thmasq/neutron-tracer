@@ -1,43 +1,54 @@
-    #version 450
-    layout(local_size_x = 16, local_size_y = 16) in;
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
 
-    layout(set = 0, binding = 0) uniform ShadingData {
-        float Omega_spin;
-        float Omega_prec;
-        float simTime;
-        float magInclination;
-        float precAngle;
-        float T_base;
-        float T_pole;
-        float has_pulsar;
-        float has_accretion;
-        uint resX;
-        uint resY;
-    } shade;
+layout(set = 0, binding = 0) uniform ShadingData {
+    float Omega_spin;
+    float Omega_prec;
+    float simTime;
+    float magInclination;
+    float precAngle;
 
-    struct RayState {
-        vec4 x;
-        vec4 p;
-        vec4 radiance_transmittance;
-        float active_flag;
-        float doppler;
-        vec2 extra;
-    };
+    uint max_steps;
+    float r_escape_mult;
+    float volumetric_emission_mult;
+    float surface_emission_mult;
+    float sky_emission_mult;
+    float absorption_coeff;
+    float pulsar_density_mult;
+    float accretion_density_mult;
+    float pulsar_gamma;
+    float accretion_gamma_max;
 
-    layout(std430, set = 0, binding = 1) readonly buffer RayBuffer {
-        RayState rays[];
-    };
+    float has_pulsar;
+    float has_accretion;
+    uint resX;
+    uint resY;
+    uint _padding;
+} shade;
 
-    layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D hdrImage;
+struct RayState {
+    vec4 x;
+    vec4 p;
+    vec4 radiance_transmittance;
+    float active_flag;
+    float doppler;
+    vec2 extra;
+};
 
-    void main() {
-        uvec2 pixel = gl_GlobalInvocationID.xy;
-        if (pixel.x >= shade.resX || pixel.y >= shade.resY) return;
+layout(std430, set = 0, binding = 1) readonly buffer RayBuffer {
+    RayState rays[];
+};
 
-        uint index = pixel.y * shade.resX + pixel.x;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D hdrImage;
 
-        vec3 final_color = rays[index].radiance_transmittance.rgb;
+void main() {
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (pixel.x >= shade.resX || pixel.y >= shade.resY) return;
 
-        imageStore(hdrImage, ivec2(pixel), vec4(final_color, 1.0));
-    }
+    uint index = pixel.y * shade.resX + pixel.x;
+
+    vec3 final_color = rays[index].radiance_transmittance.rgb;
+
+    imageStore(hdrImage, ivec2(pixel), vec4(final_color, 1.0));
+}
 

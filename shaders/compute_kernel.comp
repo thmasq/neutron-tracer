@@ -31,8 +31,18 @@ layout(set = 0, binding = 2) uniform ShadingData {
     float simTime;
     float magInclination;
     float precAngle;
-    float T_base;
-    float T_pole;
+
+    uint max_steps;
+    float r_escape_mult;
+    float volumetric_emission_mult;
+    float surface_emission_mult;
+    float sky_emission_mult;
+    float absorption_coeff;
+    float pulsar_density_mult;
+    float accretion_density_mult;
+    float pulsar_gamma;
+    float accretion_gamma_max;
+
     float has_pulsar;
     float has_accretion;
     uint resX;
@@ -271,8 +281,8 @@ void main() {
     RayState ray = rays[index];
     if (ray.active_flag < 0.5) return;
 
-    const int MAX_STEPS = 2500;
-    const float R_ESCAPE = 150.0 * star.M;
+    uint MAX_STEPS = shade.max_steps;
+    float R_ESCAPE = shade.r_escape_mult * star.M;
     const vec3 z_hat = vec3(0.0, 0.0, 1.0);
 
     float dither = rand(vec2(gl_GlobalInvocationID.xy) + shade.simTime);
@@ -305,7 +315,7 @@ void main() {
     float inv_s_acc = 1.0 / (8.0 * star.R_eq);
     float inv_star_Omega = 1.0 / (star.Omega + EPS);
 
-    for (int step_idx = 0; step_idx < MAX_STEPS; step_idx++ ) {
+    for (uint step_idx = 0; step_idx < MAX_STEPS; step_idx++ ) {
         float t = ray.x.x;
         float r = ray.x.y;
         vec3 n = vec3(ray.x.z, ray.x.w, ray.p.z);
@@ -374,19 +384,20 @@ void main() {
             float open_field_param = sin2_theta_mag * inv_star_Omega * inv_r_sub;
 
             if (open_field_param <= 1.3) {
-        		vec3 B_vec = 3.0 * cos_theta_mag * n_sub - mag_pole;
-        		v_pulsar_dir = normalize(B_vec) * sign(cos_theta_mag);
+                vec3 B_vec = 3.0 * cos_theta_mag * n_sub - mag_pole;
+                v_pulsar_dir = normalize(B_vec) * sign(cos_theta_mag);
 
-        		float v1 = (open_field_param - 0.9) * 5.0;
-        		float conal = exp(-(v1 * v1));
-        		float v2 = open_field_param * 6.6666667;
-        		float core = 0.3 * exp(-(v2 * v2));
+                float v1 = (open_field_param - 0.9) * 5.0;
+                float conal = exp(-(v1 * v1));
+                float v2 = open_field_param * 6.6666667;
+                float core = 0.3 * exp(-(v2 * v2));
 
-        		float cutoff = smoothstep(1.3, 1.0, open_field_param);
+                float cutoff = smoothstep(1.3, 1.0, open_field_param);
 
-        		float r_ratio = star.R_eq * inv_r_sub;
-        		pulsar_density = (conal + core) * cutoff * (r_ratio * r_ratio * r_ratio);
-        		Gamma_pulsar = 8.0;
+                float r_ratio = star.R_eq * inv_r_sub;
+                pulsar_density = (conal + core) * cutoff * (r_ratio * r_ratio * r_ratio);
+
+                Gamma_pulsar = shade.pulsar_gamma;
             }
         }
 
@@ -399,13 +410,13 @@ void main() {
             float inv_jet_width = (1.0 + s * inv_s_collim) * 3.333333;
             float v_align = (1.0 - abs(n_sub.z)) * inv_jet_width;
 
-            Gamma_jet = 1.0 + 5.0 * tanh(s * inv_s_acc);
+            Gamma_jet = 1.0 + shade.accretion_gamma_max * tanh(s * inv_s_acc);
 
             float r_ratio = star.R_eq * inv_r_sub;
             accretion_density = exp(-2.0 * v_align * v_align) * (r_ratio * r_ratio * sqrt(r_ratio));
         }
 
-        float total_density = pulsar_density * 5.0 + accretion_density * 2.0;
+        float total_density = pulsar_density * shade.pulsar_density_mult + accretion_density * shade.accretion_density_mult;
 
         if (total_density > 1e-4) {
             float ratio = pulsar_density / (total_density + 1e-5);
@@ -427,8 +438,8 @@ void main() {
             vec3 base_acc = vec3(1.0, 0.3, 0.05);
             vec3 accretion_color = log_g < 0.0 ? mix(base_acc, red_shift, -log_g / 1.5) : mix(base_acc, blue_shift, log_g / 1.5);
 
-            vec3 emission = (pulsar_color * pulsar_density + accretion_color * accretion_density) * beaming * 800.0;
-            float absorption = total_density * 0.1;
+            vec3 emission = (pulsar_color * pulsar_density + accretion_color * accretion_density) * beaming * shade.volumetric_emission_mult;
+            float absorption = total_density * shade.absorption_coeff;
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * emission * dlambda;
             ray.radiance_transmittance.a *= exp(-absorption * dlambda);
@@ -467,7 +478,7 @@ void main() {
 
             vec3 emission_sky = vec3(0.0);
             if (pulsar_sky > 1e-4 || acc_sky > 1e-4) {
-                float Gamma = 8.0;
+                float Gamma = shade.pulsar_gamma;
                 float v_jet = sqrt(1.0 - 1.0 / (Gamma * Gamma));
 
                 float ratio = pulsar_sky / (pulsar_sky + acc_sky + 1e-5);
@@ -482,7 +493,7 @@ void main() {
                 vec3 p_color = log_g < 0.0 ? mix(vec3(0.1, 0.4, 1.0), red, -log_g / 1.5) : mix(vec3(0.1, 0.4, 1.0), blue, log_g / 1.5);
                 vec3 a_color = log_g < 0.0 ? mix(vec3(1.0, 0.3, 0.05), red, -log_g / 1.5) : mix(vec3(1.0, 0.3, 0.05), blue, log_g / 1.5);
 
-                emission_sky = (p_color * pulsar_sky + a_color * acc_sky) * beaming_sky * 2.0;
+                emission_sky = (p_color * pulsar_sky + a_color * acc_sky) * beaming_sky * shade.sky_emission_mult;
             }
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * (background_color + emission_sky);
@@ -530,7 +541,7 @@ void main() {
             vec3 surface_color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.5), sun_grayscale.r);
 
             float g_surf = ray.doppler;
-            vec3 emission = surface_color * (g_surf * g_surf * g_surf * g_surf) * 10.0;
+            vec3 emission = surface_color * (g_surf * g_surf * g_surf * g_surf) * shade.surface_emission_mult;
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * emission;
 

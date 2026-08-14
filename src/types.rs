@@ -41,13 +41,26 @@ pub struct ShadingData {
     pub sim_time: f32,
     pub mag_inclination: f32,
     pub prec_angle: f32,
-    pub t_base: f32,
-    pub t_pole: f32,
+
+    pub max_steps: u32,
+    pub r_escape_mult: f32,
+
+    pub volumetric_emission_mult: f32,
+    pub surface_emission_mult: f32,
+    pub sky_emission_mult: f32,
+    pub absorption_coeff: f32,
+
+    pub pulsar_density_mult: f32,
+    pub accretion_density_mult: f32,
+    pub pulsar_gamma: f32,
+    pub accretion_gamma_max: f32,
+
     pub has_pulsar: f32,
     pub has_accretion: f32,
+
     pub res_x: u32,
     pub res_y: u32,
-    pub _padding: [u32; 3],
+    pub _padding: [u32; 1],
 }
 
 #[repr(C)]
