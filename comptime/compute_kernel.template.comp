@@ -56,6 +56,10 @@ out float F_z_out, out float Omega_out, out float omega_z_out) {
 
 /* __GENERATED_PHYSICS__ */}
 
+float rand(vec2 co) {
+    return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
 void main() {
     uint index = gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x + gl_GlobalInvocationID.x;
 
@@ -66,8 +70,37 @@ void main() {
     const float R_ESCAPE = 150.0 * star.M;
     const vec3 z_hat = vec3(0.0, 0.0, 1.0);
 
-    for (int step = 0; step < MAX_STEPS; step++ ) {
-        // Load packed 3D state
+    float dither = rand(vec2(gl_GlobalInvocationID.xy) + shade.simTime);
+
+    float t_spin = shade.Omega_spin * shade.simTime;
+    float t_prec = shade.Omega_prec * shade.simTime;
+
+    vec3 M_axis = vec3(
+        sin(shade.magInclination) * cos(t_spin),
+        sin(shade.magInclination) * sin(t_spin),
+        cos(shade.magInclination)
+    );
+    float cos_chi = cos(shade.precAngle);
+    float sin_chi = sin(shade.precAngle);
+    vec3 M_tilted = vec3(
+        M_axis.x * cos_chi + M_axis.z * sin_chi,
+        M_axis.y,
+        -M_axis.x * sin_chi + M_axis.z * cos_chi
+    );
+
+    float cos_p = cos(t_prec);
+    float sin_p = sin(t_prec);
+    vec3 mag_pole = normalize(vec3(
+        M_tilted.x * cos_p - M_tilted.y * sin_p,
+        M_tilted.x * sin_p + M_tilted.y * cos_p,
+        M_tilted.z
+    ));
+
+    float inv_s_collim = 1.0 / (5.0 * star.R_eq);
+    float inv_s_acc = 1.0 / (8.0 * star.R_eq);
+    float inv_star_Omega = 1.0 / (star.Omega + EPS);
+
+    for (int step_idx = 0; step_idx < MAX_STEPS; step_idx++ ) {
         float t = ray.x.x;
         float r = ray.x.y;
         vec3 n = vec3(ray.x.z, ray.x.w, ray.p.z);
@@ -81,6 +114,7 @@ void main() {
 
         vec3 v_ray_prev_unnorm = pr * n - cross(n, L) / r;
         float r_prev = r;
+        vec3 n_prev = n;
 
         float g_rr_val, dp_r_val, dx_t_val, F_z_val, Omega_val, omega_z_val;
 
@@ -110,112 +144,140 @@ void main() {
         n = normalize(n);
         L -= dot(L, n) * n;
 
-        // --- Volumetric Jet Integration ---
-        float t_spin = shade.Omega_spin * shade.simTime;
-        float t_prec = shade.Omega_prec * shade.simTime;
+        vec3 v_ray_curr_unnorm = pr * n - cross(n, L) / r;
 
-        vec3 M_axis = vec3(
-        sin(shade.magInclination) * cos(t_spin),
-        sin(shade.magInclination) * sin(t_spin),
-        cos(shade.magInclination)
-        );
-        float cos_chi = cos(shade.precAngle);
-        float sin_chi = sin(shade.precAngle);
-        vec3 M_tilted = vec3(
-        M_axis.x * cos_chi + M_axis.z * sin_chi,
-        M_axis.y,
-         - M_axis.x * sin_chi + M_axis.z * cos_chi
-        );
+        vec3 v_ray_curr = normalize(v_ray_curr_unnorm);
+        vec3 v_ray_prev = normalize(v_ray_prev_unnorm);
+        float cos_theta_prev = dot(n_prev, mag_pole);
+        float cos_theta_curr = dot(n, mag_pole);
 
-        float cos_p = cos(t_prec);
-        float sin_p = sin(t_prec);
-        vec3 mag_pole = normalize(vec3(
-        M_tilted.x * cos_p - M_tilted.y * sin_p,
-        M_tilted.x * sin_p + M_tilted.y * cos_p,
-        M_tilted.z
-        ));
+        // --- Volumetric Jet Integration (Single Jittered Step) ---
+        float frac = dither;
+        float r_sub = mix(r_prev, r, frac);
+        float inv_r_sub = 1.0 / r_sub;
 
-        float alignment = dot(n, mag_pole);
-        float abs_alignment = abs(alignment);
+        vec3 n_sub = mix(n_prev, n, frac);
+        vec3 v_ray_sub = mix(v_ray_prev, v_ray_curr, frac);
 
         float pulsar_density = 0.0;
+        float Gamma_pulsar = 1.0;
+        vec3 v_pulsar_dir = n_sub;
+
         if (shade.has_pulsar > 0.5) {
-            float beam_width = 0.03;
-            pulsar_density = exp( - 2.0 * (1.0 - abs_alignment) / (beam_width * beam_width)) * pow(star.R_eq / r, 4.0);
+            float cos_theta_mag = mix(cos_theta_prev, cos_theta_curr, frac);
+            float sin2_theta_mag = 1.0 - cos_theta_mag * cos_theta_mag;
+            float open_field_param = sin2_theta_mag * inv_star_Omega * inv_r_sub;
+
+            if (open_field_param <= 1.3) {
+        		vec3 B_vec = 3.0 * cos_theta_mag * n_sub - mag_pole;
+        		v_pulsar_dir = normalize(B_vec) * sign(cos_theta_mag);
+
+        		float v1 = (open_field_param - 0.9) * 5.0;
+        		float conal = exp(-(v1 * v1));
+        		float v2 = open_field_param * 6.6666667;
+        		float core = 0.3 * exp(-(v2 * v2));
+
+        		float cutoff = smoothstep(1.3, 1.0, open_field_param);
+
+        		float r_ratio = star.R_eq * inv_r_sub;
+        		pulsar_density = (conal + core) * cutoff * (r_ratio * r_ratio * r_ratio);
+        		Gamma_pulsar = 8.0;
+            }
         }
 
         float accretion_density = 0.0;
-        if (shade.has_accretion > 0.5) {
-            float jet_width = 0.15;
-            accretion_density = exp( - 2.0 * (1.0 - abs_alignment) / (jet_width * jet_width)) * pow(star.R_eq / r, 2.5);
+        float Gamma_jet = 1.0;
+        vec3 v_jet_dir = z_hat * sign(n_sub.z);
+
+        if (shade.has_accretion > 0.5 && abs(n_sub.z) > 0.4) {
+            float s = r_sub * abs(n_sub.z);
+            float inv_jet_width = (1.0 + s * inv_s_collim) * 3.333333;
+            float v_align = (1.0 - abs(n_sub.z)) * inv_jet_width;
+
+            Gamma_jet = 1.0 + 5.0 * tanh(s * inv_s_acc);
+
+            float r_ratio = star.R_eq * inv_r_sub;
+            accretion_density = exp(-2.0 * v_align * v_align) * (r_ratio * r_ratio * sqrt(r_ratio));
         }
 
         float total_density = pulsar_density * 5.0 + accretion_density * 2.0;
 
         if (total_density > 1e-4) {
-            float Gamma = mix(2.0, 8.0, pulsar_density / (total_density + 1e-5));
+            float ratio = pulsar_density / (total_density + 1e-5);
+            float Gamma = mix(Gamma_jet, Gamma_pulsar, ratio);
 
-            float v_r = sqrt(1.0 - 1.0 / (Gamma * Gamma));
+            vec3 v_flow_dir = mix(v_jet_dir, v_pulsar_dir, ratio);
+            float v_mag = sqrt(1.0 - 1.0 / (Gamma * Gamma));
 
-            float u_t = Gamma;
-            float u_r = Gamma * v_r;
-            float u_phi = Gamma * star.Omega;
+            float g_factor = 1.0 / (Gamma * (1.0 + v_mag * dot(v_ray_sub, v_flow_dir)));
+            float beaming = g_factor * g_factor * g_factor;
 
-            float p_dot_u = pt * u_t - pr * u_r - L.z * u_phi;
-            float g_factor = abs(pt / (p_dot_u + 1e-6));
-            float beaming = pow(g_factor, 3.0);
-
-            float log_g = clamp(log(g_factor), - 1.5, 1.5);
+            float log_g = clamp(log(g_factor), -1.5, 1.5);
             vec3 red_shift = vec3(1.0, 0.05, 0.0);
             vec3 blue_shift = vec3(0.5, 0.5, 1.0);
 
             vec3 base_pulsar = vec3(0.1, 0.4, 1.0);
-            vec3 pulsar_color = log_g < 0.0 ? mix(base_pulsar, red_shift, - log_g / 1.5) : mix(base_pulsar, blue_shift, log_g / 1.5);
+            vec3 pulsar_color = log_g < 0.0 ? mix(base_pulsar, red_shift, -log_g / 1.5) : mix(base_pulsar, blue_shift, log_g / 1.5);
 
             vec3 base_acc = vec3(1.0, 0.3, 0.05);
-            vec3 accretion_color = log_g < 0.0 ? mix(base_acc, red_shift, - log_g / 1.5) : mix(base_acc, blue_shift, log_g / 1.5);
+            vec3 accretion_color = log_g < 0.0 ? mix(base_acc, red_shift, -log_g / 1.5) : mix(base_acc, blue_shift, log_g / 1.5);
 
-            vec3 emission = (pulsar_color * pulsar_density + accretion_color * accretion_density) * beaming * 80.0;
+            vec3 emission = (pulsar_color * pulsar_density + accretion_color * accretion_density) * beaming * 800.0;
             float absorption = total_density * 0.1;
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * emission * dlambda;
-            ray.radiance_transmittance.a *= exp( - absorption * dlambda);
+            ray.radiance_transmittance.a *= exp(-absorption * dlambda);
         }
 
         // --- Escape Condition (Far-Field Analytical Jet & Skybox) ---
         if (r > R_ESCAPE && pr > 0.0) {
-            vec3 v_ray_curr_unnorm = pr * n - cross(n, L) / r;
             float fraction = clamp((R_ESCAPE - r_prev) / (r - r_prev + 1e-6), 0.0, 1.0);
             vec3 v_ray = normalize(mix(v_ray_prev_unnorm, v_ray_curr_unnorm, fraction));
 
             float sky_phi = atan(v_ray.y, v_ray.x);
             float sky_theta = acos(v_ray.z);
             vec2 sky_uv = vec2(sky_phi / (2.0 * PI) + 0.5, sky_theta / PI);
-
             vec3 background_color = texture(sampler2D(skybox_tex, tex_sampler), sky_uv).rgb;
 
-            float sky_alignment = dot(v_ray, mag_pole);
-            float abs_sky_alignment = abs(sky_alignment);
+            float pulsar_sky = 0.0;
+            vec3 v_pulsar_sky = mag_pole * sign(dot(v_ray, mag_pole));
+            if (shade.has_pulsar > 0.5) {
+                float rho_pc = sqrt(star.Omega * star.R_eq);
+                float cos_rho_pc = cos(rho_pc);
+                float sky_alignment = abs(dot(v_ray, mag_pole));
 
-            float pulsar_sky = (shade.has_pulsar > 0.5) ? exp( - 2.0 * (1.0 - abs_sky_alignment) / (0.03 * 0.03)) : 0.0;
-            float acc_sky = (shade.has_accretion > 0.5) ? exp( - 2.0 * (1.0 - abs_sky_alignment) / (0.15 * 0.15)) : 0.0;
+                float v1 = (sky_alignment - cos_rho_pc) * 33.3333;
+                float v2 = (1.0 - sky_alignment) * 50.0;
+                pulsar_sky = exp(-(v1 * v1)) + 0.3 * exp(-(v2 * v2));
+            }
+
+            float acc_sky = 0.0;
+            vec3 v_jet_sky = z_hat * sign(v_ray.z);
+            if (shade.has_accretion > 0.5) {
+                float final_width = 0.3 / (1.0 + R_ESCAPE / (5.0 * star.R_eq));
+                float z_alignment = abs(dot(v_ray, z_hat));
+                float v_align = (1.0 - z_alignment) / final_width;
+                acc_sky = exp(-2.0 * v_align * v_align);
+            }
 
             vec3 emission_sky = vec3(0.0);
             if (pulsar_sky > 1e-4 || acc_sky > 1e-4) {
-                float Gamma = 4.0;
+                float Gamma = 8.0;
                 float v_jet = sqrt(1.0 - 1.0 / (Gamma * Gamma));
 
-                float p_dot_u_sky = - Gamma - (Gamma * v_jet);
-                float g_factor_sky = abs( - 1.0 / (p_dot_u_sky + 1e-6));
+                float ratio = pulsar_sky / (pulsar_sky + acc_sky + 1e-5);
+                vec3 v_flow_sky = normalize(mix(v_jet_sky, v_pulsar_sky, ratio));
+                float g_factor_sky = 1.0 / (Gamma * (1.0 + v_jet * dot(v_ray, v_flow_sky)));
+                float beaming_sky = g_factor_sky * g_factor_sky * g_factor_sky;
 
-                float log_g = clamp(log(g_factor_sky), - 1.5, 1.5);
+                float log_g = clamp(log(g_factor_sky), -1.5, 1.5);
                 vec3 red = vec3(1.0, 0.05, 0.0);
                 vec3 blue = vec3(0.5, 0.5, 1.0);
 
-                vec3 p_color = log_g < 0.0 ? mix(vec3(0.1, 0.4, 1.0), red, - log_g / 1.5) : mix(vec3(0.1, 0.4, 1.0), blue, log_g / 1.5);
-                vec3 a_color = log_g < 0.0 ? mix(vec3(1.0, 0.3, 0.05), red, - log_g / 1.5) : mix(vec3(1.0, 0.3, 0.05), blue, log_g / 1.5);
+                vec3 p_color = log_g < 0.0 ? mix(vec3(0.1, 0.4, 1.0), red, -log_g / 1.5) : mix(vec3(0.1, 0.4, 1.0), blue, log_g / 1.5);
+                vec3 a_color = log_g < 0.0 ? mix(vec3(1.0, 0.3, 0.05), red, -log_g / 1.5) : mix(vec3(1.0, 0.3, 0.05), blue, log_g / 1.5);
 
-                emission_sky = (p_color * pulsar_sky + a_color * acc_sky) * pow(g_factor_sky, 3.0) * 2.0;
+                emission_sky = (p_color * pulsar_sky + a_color * acc_sky) * beaming_sky * 2.0;
             }
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * (background_color + emission_sky);
@@ -263,7 +325,7 @@ void main() {
             vec3 surface_color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.5), sun_grayscale.r);
 
             float g_surf = ray.doppler;
-            vec3 emission = surface_color * pow(g_surf, 4.0) * 10.0;
+            vec3 emission = surface_color * (g_surf * g_surf * g_surf * g_surf) * 10.0;
 
             ray.radiance_transmittance.rgb += ray.radiance_transmittance.a * emission;
 
