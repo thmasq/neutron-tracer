@@ -15,11 +15,15 @@ fn main() {
         mag_inclination: 0.785,
         prec_angle: 0.15,
 
+        t_base: 3000.0,
+        t_pole: 6000.0,
+        hotspot_size_mult: 10.0,
+
         max_steps: 2500,
         r_escape_mult: 150.0,
 
         volumetric_emission_mult: 800.0,
-        surface_emission_mult: 10.0,
+        surface_emission_mult: 2.0,
         sky_emission_mult: 2.0,
         absorption_coeff: 0.1,
 

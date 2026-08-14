@@ -32,6 +32,10 @@ pub struct SimulationConfig {
     pub mag_inclination: f32,
     pub prec_angle: f32,
 
+    pub t_base: f32,
+    pub t_pole: f32,
+    pub hotspot_size_mult: f32,
+
     pub max_steps: u32,
     pub r_escape_mult: f32,
     pub volumetric_emission_mult: f32,
@@ -428,6 +432,9 @@ impl GpuState {
             sim_time: time,
             mag_inclination: self.sim_config.mag_inclination,
             prec_angle: self.sim_config.prec_angle,
+            t_base: self.sim_config.t_base,
+            t_pole: self.sim_config.t_pole,
+            hotspot_size_mult: self.sim_config.hotspot_size_mult,
 
             max_steps: self.sim_config.max_steps,
             r_escape_mult: self.sim_config.r_escape_mult,
@@ -444,7 +451,7 @@ impl GpuState {
             has_accretion: self.sim_config.has_accretion,
             res_x: self.config.width,
             res_y: self.config.height,
-            _padding: [0; 1],
+            _padding: [0; 3],
         };
 
         let tonemap_params = TonemapParams {
