@@ -1,8 +1,11 @@
+#![allow(clippy::too_many_lines)]
+
 use crate::camera::{Viewport, update_camera};
 use crate::physics::{self, UserInput};
 use crate::types::{CameraData, RayState, ShadingData, StarPhysics, TonemapParams};
 use std::f32::consts::PI;
 use std::sync::Arc;
+use wgpu::{MemoryHints, PipelineCompilationOptions};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -84,7 +87,7 @@ impl GpuState {
                 label: None,
                 required_features: wgpu::Features::empty(),
                 required_limits: adapter.limits(),
-                memory_hints: Default::default(),
+                memory_hints: MemoryHints::default(),
                 ..Default::default()
             })
             .await
@@ -146,7 +149,7 @@ impl GpuState {
                 layout: None,
                 module: &camera_init_mod,
                 entry_point: Some("main"),
-                compilation_options: Default::default(),
+                compilation_options: PipelineCompilationOptions::default(),
                 cache: None,
             });
 
@@ -156,7 +159,7 @@ impl GpuState {
                 layout: None,
                 module: &compute_kernel_mod,
                 entry_point: Some("main"),
-                compilation_options: Default::default(),
+                compilation_options: PipelineCompilationOptions::default(),
                 cache: None,
             });
 
@@ -165,7 +168,7 @@ impl GpuState {
             layout: None,
             module: &hdr_mod,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: PipelineCompilationOptions::default(),
             cache: None,
         });
 
@@ -174,7 +177,7 @@ impl GpuState {
             layout: None,
             module: &tonemap_mod,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: PipelineCompilationOptions::default(),
             cache: None,
         });
 
@@ -200,13 +203,13 @@ impl GpuState {
             vertex: wgpu::VertexState {
                 module: &blit_shader,
                 entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
+                compilation_options: PipelineCompilationOptions::default(),
                 buffers: &[],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &blit_shader,
                 entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
+                compilation_options: PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
                     blend: Some(wgpu::BlendState::REPLACE),
@@ -269,7 +272,7 @@ impl GpuState {
 
         let ray_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Ray State SSBO"),
-            size: (width * height) as u64 * std::mem::size_of::<RayState>() as u64,
+            size: u64::from(width * height) * std::mem::size_of::<RayState>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -469,8 +472,8 @@ impl GpuState {
                 cpass.set_pipeline(&self.camera_init_pipeline);
                 cpass.set_bind_group(0, &res.camera_bind_group, &[]);
                 cpass.dispatch_workgroups(
-                    (self.config.width + 7) / 8,
-                    (self.config.height + 7) / 8,
+                    self.config.width.div_ceil(8),
+                    self.config.height.div_ceil(8),
                     1,
                 );
             }
@@ -482,8 +485,8 @@ impl GpuState {
                 cpass.set_pipeline(&self.compute_kernel_pipeline);
                 cpass.set_bind_group(0, &res.compute_bind_group, &[]);
                 cpass.dispatch_workgroups(
-                    (self.config.width + 7) / 8,
-                    (self.config.height + 7) / 8,
+                    self.config.width.div_ceil(8),
+                    self.config.height.div_ceil(8),
                     1,
                 );
             }
@@ -495,8 +498,8 @@ impl GpuState {
                 cpass.set_pipeline(&self.hdr_pipeline);
                 cpass.set_bind_group(0, &res.hdr_bind_group, &[]);
                 cpass.dispatch_workgroups(
-                    (self.config.width + 15) / 16,
-                    (self.config.height + 15) / 16,
+                    self.config.width.div_ceil(16),
+                    self.config.height.div_ceil(16),
                     1,
                 );
             }
@@ -508,8 +511,8 @@ impl GpuState {
                 cpass.set_pipeline(&self.tonemap_pipeline);
                 cpass.set_bind_group(0, &res.tonemap_bind_group, &[]);
                 cpass.dispatch_workgroups(
-                    (self.config.width + 15) / 16,
-                    (self.config.height + 15) / 16,
+                    self.config.width.div_ceil(16),
+                    self.config.height.div_ceil(16),
                     1,
                 );
             }
@@ -551,7 +554,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(config: SimulationConfig) -> Self {
+    pub const fn new(config: SimulationConfig) -> Self {
         Self {
             window: None,
             gpu: None,

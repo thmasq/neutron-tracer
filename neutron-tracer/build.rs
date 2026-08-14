@@ -25,12 +25,13 @@ fn main() {
         let entry = entry.expect("Failed to read directory entry");
         let path = entry.path();
 
-        if let Some(ext) = path.extension() {
-            if ext == "comp" {
-                let file_name = path.file_name().unwrap();
-                let out_path = Path::new(&out_dir).join(file_name).with_extension("spv");
+        if let Some(ext) = path.extension()
+            && ext == "comp"
+        {
+            let file_name = path.file_name().unwrap();
+            let out_path = Path::new(&out_dir).join(file_name).with_extension("spv");
 
-                let status = Command::new("glslc")
+            let status = Command::new("glslc")
                 .arg("-O")
     			.arg(&path)
     			.arg("-o")
@@ -38,10 +39,11 @@ fn main() {
     			.status()
     			.expect("Failed to execute glslc. Make sure the Vulkan SDK (glslc) is installed and in your PATH!");
 
-                if !status.success() {
-                    panic!("Failed to compile shader: {:?}", path);
-                }
-            }
+            assert!(
+                status.success(),
+                "Failed to compile shader: {}",
+                path.display()
+            );
         }
     }
 }

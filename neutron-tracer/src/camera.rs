@@ -15,6 +15,7 @@ pub fn update_camera(
     distance: f32,  // Distance from the star
     star_mass: f32, // To calculate R_bound
 ) -> CameraData {
+    #[allow(clippy::cast_precision_loss)]
     let aspect_ratio = viewport.width as f32 / viewport.height as f32;
 
     // Orbit the camera slowly over time

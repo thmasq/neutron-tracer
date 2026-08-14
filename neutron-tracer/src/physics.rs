@@ -1,5 +1,9 @@
+#![allow(clippy::cast_possible_truncation)]
+
 use crate::eos::{self, Eos};
 use crate::types::StarPhysics;
+
+const MSUN_TO_TIME: f32 = 4.925e-6;
 
 pub struct UserInput {
     pub target_mass_solar: f32, // gravitational mass, M_sun
@@ -8,7 +12,7 @@ pub struct UserInput {
 
 pub fn solve_eos(input: &UserInput) -> StarPhysics {
     let sly = Eos::sly();
-    let star = eos::solve_star(&sly, input.target_mass_solar as f64);
+    let star = eos::solve_star(&sly, f64::from(input.target_mass_solar));
 
     let m_grav = (star.mass_g / eos::MSUN_G) as f32;
     let m_km = m_grav * 1.4766;
@@ -18,7 +22,6 @@ pub fn solve_eos(input: &UserInput) -> StarPhysics {
     let r_base_geo = r_base_km / m_km;
 
     // Dimensionless Spin (M * Omega)
-    const MSUN_TO_TIME: f32 = 4.925e-6;
     let omega_geo = 2.0 * std::f32::consts::PI * input.spin_hz * MSUN_TO_TIME * m_grav;
 
     // Dimensionless Moment of Inertia (I / M^3), from the actual Hartle
@@ -31,7 +34,7 @@ pub fn solve_eos(input: &UserInput) -> StarPhysics {
 
     // Dimensionless Quadrupole (Q / M^3), from the real Yagi-Yunes I-Q
     // universal relation inverted against i_bar (see eos.rs).
-    let q_bar = eos::invert_iq_relation(i_bar as f64) as f32;
+    let q_bar = eos::invert_iq_relation(f64::from(i_bar)) as f32;
     let q_dimless = -q_bar * a_spin.powi(2);
 
     // Dimensionless Oblateness

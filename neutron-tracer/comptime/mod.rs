@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::fs;
 
 use symbolica::{
@@ -76,7 +77,7 @@ pub struct Metric {
     pub h: Atom,
 }
 
-/// Regenerate shaders/compute_kernel.comp from the symbolic Hamiltonian.
+/// Regenerate `shaders/compute_kernel.comp` from the symbolic Hamiltonian.
 /// Called from build.rs before the .comp -> .spv compilation loop.
 pub fn generate_shader() {
     let vars = HamiltonianVars::new();
@@ -94,10 +95,7 @@ pub fn generate_shader() {
     // Skip the write if nothing changed, so we don't bump the file's mtime
     // on every build and cause cargo:rerun-if-changed=shaders to fire on
     // the *next* build for no reason.
-    if fs::read_to_string(OUT_PATH)
-        .map(|existing| existing == shader)
-        .unwrap_or(false)
-    {
+    if fs::read_to_string(OUT_PATH).is_ok_and(|existing| existing == shader) {
         return;
     }
 
@@ -105,22 +103,18 @@ pub fn generate_shader() {
 }
 
 /// Direct port of the metric + Hamiltonian construction in
-/// generate_shader.py: exact Kerr inverse-metric components plus the
+/// `generate_shader.py`: exact Kerr inverse-metric components plus the
 /// I-Love-Q quadrupole deviation.
 pub fn build_hamiltonian(v: &HamiltonianVars) -> Metric {
     let a = v.j.clone() / v.m.clone();
 
     // Dimensionless modified metric terms
-    let sigma_tilde = parse!("1") + a.clone().pow(2) * v.u.clone().pow(2) * v.n_z.clone().pow(2);
-    let delta_tilde =
-        parse!("1") - v.m.clone() * v.u.clone() * 2 + a.clone().pow(2) * v.u.clone().pow(2);
+    let sigma_tilde = parse!("1") + a.pow(2) * v.u.clone().pow(2) * v.n_z.clone().pow(2);
+    let delta_tilde = parse!("1") - v.m.clone() * v.u.clone() * 2 + a.pow(2) * v.u.clone().pow(2);
 
     // Exact Kerr inverse-metric components
     let g_tt_k = -((parse!("1") + a.clone().pow(2) * v.u.clone().pow(2)).pow(2)
-        - a.clone().pow(2)
-            * v.u.clone().pow(2)
-            * delta_tilde.clone()
-            * (v.n_z.clone().pow(2) * -1 + 1))
+        - a.pow(2) * v.u.clone().pow(2) * delta_tilde.clone() * (v.n_z.clone().pow(2) * -1 + 1))
         / (delta_tilde.clone() * sigma_tilde.clone());
     let g_rr_k = delta_tilde.clone() / sigma_tilde.clone();
     let g_tphi_k = -(a.clone() * v.m.clone() * v.u.clone().pow(3) * 2)
@@ -140,9 +134,7 @@ pub fn build_hamiltonian(v: &HamiltonianVars) -> Metric {
         + g_tphi_k * v.p_t.clone() * v.l_z.clone()
         + g_rr.clone() * v.p_r.clone().pow(2) / 2
         + v.l_sq.clone() * v.u.clone().pow(2) / sigma_tilde.clone() / 2
-        - a.pow(2) * v.u.clone().pow(4) / (delta_tilde.clone() * sigma_tilde.clone())
-            * v.l_z.clone().pow(2)
-            / 2;
+        - a.pow(2) * v.u.clone().pow(4) / (delta_tilde * sigma_tilde) * v.l_z.clone().pow(2) / 2;
 
     Metric { g_rr, h }
 }
@@ -156,8 +148,8 @@ pub struct DerivedFields {
     pub omega_z: Atom,
 }
 
-/// dp_r = -dH/dr, dx_t = dH/dp_t, F_z = dH/dn_z, Omega = 2 dH/dL_sq,
-/// omega_z = dH/dL_z — same as the sp.diff calls in generate_shader.py.
+/// `dp_r` = -dH/dr, `dx_t` = `dH/dp_t`, `F_z` = `dH/dn_z`, Omega = 2 `dH/dL_sq`,
+/// `omega_z` = `dH/dL_z` — same as the sp.diff calls in `generate_shader.py`.
 pub fn differentiate(metric: Metric, v: &HamiltonianVars) -> DerivedFields {
     DerivedFields {
         g_rr: metric.g_rr,
@@ -171,7 +163,7 @@ pub fn differentiate(metric: Metric, v: &HamiltonianVars) -> DerivedFields {
 
 /// Build the joint evaluator for all six outputs, so shared subexpressions
 /// between them are computed once. This is the step that replaces
-/// sp.cse(all_expressions) — Symbolica's evaluator does Horner factoring
+/// `sp.cse(all_expressions)` — Symbolica's evaluator does Horner factoring
 /// and CSE together as part of `.build()`.
 pub fn build_evaluator(v: &HamiltonianVars, d: &DerivedFields) -> ExportedInstructions<f64> {
     let params = v.as_params();
@@ -207,6 +199,7 @@ fn fmt_const(x: f64) -> String {
     format!("{x:?}")
 }
 
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 fn pow_expr(base: &str, exp: i64) -> String {
     match exp {
         0 => "1.0".to_string(),
@@ -216,25 +209,25 @@ fn pow_expr(base: &str, exp: i64) -> String {
 }
 
 /// Render the exported instruction stream as GLSL statements — the direct
-/// replacement for the CSE-temp-variable block generate_shader.py prints
-/// via format_glsl/expand_pow_calls. Integer powers are expanded to
+/// replacement for the CSE-temp-variable block `generate_shader.py` prints
+/// via `format_glsl/expand_pow_calls`. Integer powers are expanded to
 /// multiplication inline, so there's no separate post-processing pass
 /// needed this time.
 pub fn print_glsl_body(exported: &ExportedInstructions<f64>) -> String {
     let mut out = String::new();
 
     for (i, c) in exported.constants.iter().enumerate() {
-        out.push_str(&format!("    const float c{i} = {};\n", fmt_const(*c)));
+        let _ = writeln!(out, "    const float c{i} = {};", fmt_const(*c));
     }
     if !exported.constants.is_empty() {
         out.push('\n');
     }
 
     for i in 0..exported.temporary_count {
-        out.push_str(&format!("    float t{i};\n"));
+        let _ = writeln!(out, "    float t{i};");
     }
     for i in 0..OUTPUT_NAMES.len() {
-        out.push_str(&format!("    float o{i};\n"));
+        let _ = writeln!(out, "    float o{i};");
     }
     out.push('\n');
 
@@ -242,29 +235,31 @@ pub fn print_glsl_body(exported: &ExportedInstructions<f64>) -> String {
         match instr {
             Instruction::Add(o, args, _) => {
                 let rhs = args.iter().map(slot_name).collect::<Vec<_>>().join(" + ");
-                out.push_str(&format!("    {} = {rhs};\n", slot_name(o)));
+                let _ = writeln!(out, "    {} = {rhs};", slot_name(o));
             }
             Instruction::Mul(o, args, _) => {
                 let rhs = args.iter().map(slot_name).collect::<Vec<_>>().join(" * ");
-                out.push_str(&format!("    {} = {rhs};\n", slot_name(o)));
+                let _ = writeln!(out, "    {} = {rhs};", slot_name(o));
             }
             Instruction::Pow(o, b, e, _) => {
-                out.push_str(&format!(
-                    "    {} = {};\n",
+                let _ = writeln!(
+                    out,
+                    "    {} = {};",
                     slot_name(o),
                     pow_expr(&slot_name(b), *e)
-                ));
+                );
             }
             Instruction::Powf(o, b, e, _) => {
-                out.push_str(&format!(
-                    "    {} = pow({}, {});\n",
+                let _ = writeln!(
+                    out,
+                    "    {} = pow({}, {});",
                     slot_name(o),
                     slot_name(b),
                     slot_name(e)
-                ));
+                );
             }
             Instruction::Assign(o, val) => {
-                out.push_str(&format!("    {} = {};\n", slot_name(o), slot_name(val)));
+                let _ = writeln!(out, "    {} = {};", slot_name(o), slot_name(val));
             }
             Instruction::Fun(o, b, _) => {
                 let (name, _tags, args) = &**b;
@@ -272,7 +267,7 @@ pub fn print_glsl_body(exported: &ExportedInstructions<f64>) -> String {
                 let fn_name = name
                     .get_ascii_name()
                     .unwrap_or_else(|| name.get_name().replace("::", "_"));
-                out.push_str(&format!("    {} = {fn_name}({arg_list});\n", slot_name(o)));
+                let _ = writeln!(out, "    {} = {fn_name}({arg_list});", slot_name(o));
             }
             Instruction::IfElse(..)
             | Instruction::Goto(..)
@@ -287,7 +282,7 @@ pub fn print_glsl_body(exported: &ExportedInstructions<f64>) -> String {
 
     out.push('\n');
     for (i, name) in OUTPUT_NAMES.iter().enumerate() {
-        out.push_str(&format!("    {name} = o{i};\n"));
+        let _ = writeln!(out, "    {name} = o{i};");
     }
 
     out
