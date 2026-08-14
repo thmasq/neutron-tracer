@@ -1,4 +1,4 @@
-use crate::CameraData;
+use crate::types::CameraData;
 use glam::{
     Vec3,
     camera::rh::{proj::directx::perspective, view::look_at_mat4},

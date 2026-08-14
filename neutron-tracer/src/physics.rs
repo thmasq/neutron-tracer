@@ -1,14 +1,18 @@
-use crate::StarPhysics;
+use crate::eos::{self, Eos};
+use crate::types::StarPhysics;
 
 pub struct UserInput {
-    pub rest_mass_solar: f32,
+    pub target_mass_solar: f32, // gravitational mass, M_sun
     pub spin_hz: f32,
 }
 
 pub fn solve_eos(input: &UserInput) -> StarPhysics {
-    let m_grav = input.rest_mass_solar - 0.084 * input.rest_mass_solar.powi(2);
+    let sly = Eos::sly();
+    let star = eos::solve_star(&sly, input.target_mass_solar as f64);
+
+    let m_grav = (star.mass_g / eos::MSUN_G) as f32;
     let m_km = m_grav * 1.4766;
-    let r_base_km = 11.5;
+    let r_base_km = (star.radius_cm / 1.0e5) as f32;
 
     // Dimensionless Radius (R/M)
     let r_base_geo = r_base_km / m_km;
@@ -17,20 +21,20 @@ pub fn solve_eos(input: &UserInput) -> StarPhysics {
     const MSUN_TO_TIME: f32 = 4.925e-6;
     let omega_geo = 2.0 * std::f32::consts::PI * input.spin_hz * MSUN_TO_TIME * m_grav;
 
-    // Dimensionless Moment of Inertia (I / M^3)
-    let compactness = m_km / r_base_km;
-    let i_bar = 0.21 / compactness.powi(2);
+    // Dimensionless Moment of Inertia (I / M^3), from the actual Hartle
+    // slow-rotation frame-dragging ODE -- not a fit.
+    let i_bar = star.i_bar as f32;
 
     // Dimensionless Angular Momentum (J / M^2 = a/M)
     let j_dimless = i_bar * omega_geo;
-    let a_spin = j_dimless; // In M=1 units, a is just J
+    let a_spin = j_dimless;
 
-    // Dimensionless Quadrupole (Q / M^3)
-    let q_bar = 0.1 * i_bar.powf(2.0);
+    // Dimensionless Quadrupole (Q / M^3), from the real Yagi-Yunes I-Q
+    // universal relation inverted against i_bar (see eos.rs).
+    let q_bar = eos::invert_iq_relation(i_bar as f64) as f32;
     let q_dimless = -q_bar * a_spin.powi(2);
 
     // Dimensionless Oblateness
-    // Formula: 0.5 * (R/M)^3 * (M*Omega)^2  <-- M cancels completely!
     let oblateness = 0.5 * r_base_geo.powi(3) * omega_geo.powi(2);
     let r_eq_geo = r_base_geo * (1.0 + oblateness);
 
