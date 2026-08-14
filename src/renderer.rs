@@ -1,10 +1,14 @@
 #![allow(clippy::too_many_lines)]
 
 use crate::camera::{Viewport, update_camera};
+use crate::controls::CameraController;
 use crate::physics::{self, UserInput};
 use crate::types::{CameraData, RayState, ShadingData, StarPhysics, TonemapParams};
 use std::sync::Arc;
 use wgpu::{MemoryHints, PipelineCompilationOptions};
+use winit::event::{DeviceEvent, DeviceId};
+use winit::keyboard::KeyCode;
+use winit::window::CursorGrabMode;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -418,13 +422,13 @@ impl GpuState {
         });
     }
 
-    pub fn render(&mut self, time: f32) {
+    pub fn render(&mut self, time: f32, controller: &CameraController) {
         let viewport = Viewport {
             width: self.config.width,
             height: self.config.height,
         };
         let physics_data = self.star_physics;
-        let camera_data = update_camera(&viewport, time, 100.0, physics_data.m);
+        let camera_data = update_camera(&viewport, controller, physics_data.m);
 
         let shading_data = ShadingData {
             omega_spin: 2.0 * std::f32::consts::PI * self.sim_config.spin_hz,
@@ -576,16 +580,20 @@ pub struct App {
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
     start_time: Option<std::time::Instant>,
+    last_frame_time: Option<std::time::Instant>,
     config: SimulationConfig,
+    controller: CameraController,
 }
 
 impl App {
-    pub const fn new(config: SimulationConfig) -> Self {
+    pub fn new(config: SimulationConfig) -> Self {
         Self {
             window: None,
             gpu: None,
             start_time: None,
+            last_frame_time: None,
             config,
+            controller: CameraController::default(),
         }
     }
 }
@@ -595,6 +603,11 @@ impl ApplicationHandler for App {
         if self.window.is_none() {
             let window_attr = Window::default_attributes().with_title("Neutron Star Tracer");
             let window = Arc::new(event_loop.create_window(window_attr).unwrap());
+
+            let _ = window
+                .set_cursor_grab(CursorGrabMode::Confined)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Locked));
+            window.set_cursor_visible(false);
 
             self.window = Some(window.clone());
             self.start_time = Some(std::time::Instant::now());
@@ -615,6 +628,18 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::KeyboardInput {
+                event: key_event, ..
+            } => {
+                if let winit::keyboard::PhysicalKey::Code(KeyCode::Escape) = key_event.physical_key
+                {
+                    event_loop.exit();
+                }
+                self.controller.process_keyboard(&key_event);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.controller.process_scroll(&delta);
+            }
             WindowEvent::Resized(physical_size) => {
                 gpu.config.width = physical_size.width.max(1);
                 gpu.config.height = physical_size.height.max(1);
@@ -623,11 +648,32 @@ impl ApplicationHandler for App {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                let elapsed = self.start_time.unwrap().elapsed().as_secs_f32();
-                gpu.render(elapsed);
+                let now = std::time::Instant::now();
+
+                let last = self.last_frame_time.unwrap_or(now);
+                let dt = now.duration_since(last).as_secs_f32();
+                self.last_frame_time = Some(now);
+
+                let elapsed = self.start_time.unwrap_or(now).elapsed().as_secs_f32();
+
+                self.controller.update(dt, elapsed);
+                gpu.render(elapsed, &self.controller);
+
                 window.request_redraw();
             }
+
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let DeviceEvent::MouseMotion { delta } = event {
+            self.controller.process_mouse_motion(delta);
         }
     }
 }

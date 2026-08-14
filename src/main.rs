@@ -1,4 +1,5 @@
 mod camera;
+mod controls;
 mod eos;
 mod physics;
 mod renderer;
@@ -9,7 +10,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 fn main() {
     let config = SimulationConfig {
-        target_mass_solar: 1.4,
+        target_mass_solar: 1.9,
         spin_hz: 0.735,
         omega_prec: 0.1,
         mag_inclination: 0.785,
