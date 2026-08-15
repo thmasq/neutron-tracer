@@ -54,7 +54,7 @@ pub struct SimulationConfig {
     pub has_pulsar: f32,
     pub has_accretion: f32,
     pub exposure: f32,
-    pub tonemap_mode: u32,
+    pub target_nits: f32,
 }
 
 pub struct GpuState {
@@ -81,6 +81,7 @@ pub struct GpuState {
     star_physics: StarPhysics,
     pub res_data: Option<ResDependentData>,
     pub sim_config: SimulationConfig,
+    pub color_space_flag: u32, // <--- 0 = SDR, 1 = HDR10, 2 = scRGB
 }
 
 impl GpuState {
@@ -114,6 +115,35 @@ impl GpuState {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .unwrap();
 
+        let capabilities = surface.get_capabilities(&adapter);
+
+        let mut chosen_format = config.format;
+        let mut color_space_flag = 0;
+
+        if sim_config.target_nits > 0.0 {
+            if capabilities
+                .formats
+                .contains(&wgpu::TextureFormat::Rgba16Float)
+            {
+                chosen_format = wgpu::TextureFormat::Rgba16Float;
+                color_space_flag = 2;
+                println!("Using HDR: scRGB (ExtendedSrgb)");
+            } else if let Some(&fmt) = capabilities
+                .formats
+                .iter()
+                .find(|&&f| f == wgpu::TextureFormat::Rgb10a2Unorm)
+            {
+                chosen_format = fmt;
+                color_space_flag = 1;
+                println!("Using HDR: HDR10 (PQ)");
+            } else {
+                println!(
+                    "Warning: HDR requested but no HDR capabilities found on adapter. Falling back to SDR."
+                );
+            }
+        }
+
+        config.format = chosen_format;
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
 
@@ -159,7 +189,6 @@ impl GpuState {
             include_bytes!(concat!(env!("OUT_DIR"), "/tonemap.spv")),
         );
 
-        // Magic: by setting `layout: None`, wgpu infers bind group layouts directly from shaders!
         let camera_init_pipeline =
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("Camera Init"),
@@ -277,6 +306,7 @@ impl GpuState {
             star_physics,
             res_data: None,
             sim_config,
+            color_space_flag,
         };
 
         state.resize_resources();
@@ -312,7 +342,7 @@ impl GpuState {
         };
 
         let hdr_texture = create_tex("HDR Texture", wgpu::TextureFormat::Rgba16Float);
-        let sdr_texture = create_tex("SDR Texture", wgpu::TextureFormat::Rgba8Unorm);
+        let sdr_texture = create_tex("SDR Texture", wgpu::TextureFormat::Rgba16Float);
 
         let hdr_view = hdr_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sdr_view = sdr_texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -460,8 +490,9 @@ impl GpuState {
 
         let tonemap_params = TonemapParams {
             exposure: self.sim_config.exposure,
-            tonemap_mode: self.sim_config.tonemap_mode,
-            _padding: [0; 2],
+            target_nits: self.sim_config.target_nits,
+            color_space: self.color_space_flag,
+            _padding: 0,
         };
 
         self.queue

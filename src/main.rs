@@ -9,6 +9,19 @@ use renderer::{App, SimulationConfig};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut target_nits = 0.0;
+
+    while let Some(arg) = args.next() {
+        if arg == "--hdr" {
+            if let Some(nits_str) = args.next() {
+                target_nits = nits_str.parse().unwrap_or(1000.0);
+            } else {
+                target_nits = 1000.0;
+            }
+        }
+    }
+
     let config = SimulationConfig {
         target_mass_solar: 1.9,
         spin_hz: 0.735,
@@ -36,7 +49,7 @@ fn main() {
         has_pulsar: 1.0,
         has_accretion: 0.0,
         exposure: 100.0,
-        tonemap_mode: 2,
+        target_nits,
     };
 
     let event_loop = EventLoop::new().unwrap();

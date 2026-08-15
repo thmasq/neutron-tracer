@@ -71,6 +71,7 @@ pub struct ShadingData {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct TonemapParams {
     pub exposure: f32,
-    pub tonemap_mode: u32,
-    pub _padding: [u32; 2],
+    pub target_nits: f32,
+    pub color_space: u32,
+    pub _padding: u32,
 }
